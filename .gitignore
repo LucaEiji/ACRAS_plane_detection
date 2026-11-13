@@ -22,11 +22,8 @@ htmlcov/
 # Keep directory documentation while excluding local datasets.
 data/*
 !data/README.md
-!data/raw/
 !data/raw/.gitkeep
-!data/interim/
 !data/interim/.gitkeep
-!data/processed/
 !data/processed/.gitkeep
 
 # Keep output documentation while excluding generated artifacts.
