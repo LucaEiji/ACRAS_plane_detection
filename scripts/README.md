@@ -41,6 +41,6 @@ Channel order and duplicates do not affect naming. Raw waveforms are not downloa
 
 Enter your API key at the hidden prompt. It is never saved. Rerun the same command
 to resume missing chunks. The manifest prevents mixing selections in one directory.
-T
-**Note** The API accepts at most 600 seconds (10 minutes) per replay request without
+
+**Note**: The API accepts at most 600 seconds (10 minutes) per replay request without
 raw audio, so a standard 24-hour day is downloaded as 144 JSONL chunks.
