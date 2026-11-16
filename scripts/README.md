@@ -44,3 +44,38 @@ to resume missing chunks. The manifest prevents mixing selections in one directo
 
 **Note**: The API accepts at most 600 seconds (10 minutes) per replay request without
 raw audio, so a standard 24-hour day is downloaded as 144 JSONL chunks.
+
+## Prepare aircraft observations
+
+After downloading a day, run from the repository root:
+
+```bash
+uv run python scripts/prepare_aircraft_observations.py date=2026-09-16
+```
+
+This reads `data/raw/acras_2026-09-16/chunk_*.jsonl` and writes
+`data/interim/aircraft_observations/2026-09-16.csv`. Rerunning replaces the CSV.
+It extracts flights, removes duplicate aircraft snapshots, and adds station
+distances using the current preparation functions. Aircraft classification is
+still a TODO; no 30-second windows or labels are created.
+
+Configuration lives in `configs/prepare_data.yaml`. Both stations and their
+coordinates come from `src/acras/constants.py`.
+
+Override paths with Hydra's `key=value` syntax:
+
+```bash
+uv run python scripts/prepare_aircraft_observations.py date=2026-09-16 \
+  raw_dir=data/raw/acras_2026-09-16_flights_sonic \
+  output_file=data/interim/my_flights.csv
+```
+
+Relative data paths are resolved against the repository root; absolute paths
+are also accepted. Only the CSV is written: Hydra run folders, configuration
+snapshots, and file logging are disabled.
+
+Inspect the resolved configuration without processing data:
+
+```bash
+uv run python scripts/prepare_aircraft_observations.py date=2026-09-16 --cfg job --resolve
+```
