@@ -9,7 +9,7 @@ import polars as pl
 
 from acras.data.loader import (
     load_aircraft_observations,
-    load_stations_sonic_observations,
+    load_raw_sonic_observations,
 )
 
 
@@ -158,7 +158,7 @@ def create_window_dataset(
         raise ValueError("output_file must have a .parquet extension")
 
     aircraft = load_aircraft_observations(aircraft_file)
-    sonic = load_stations_sonic_observations(raw_dir, features)
+    sonic = load_raw_sonic_observations(raw_dir, features)
 
     station_ids = sonic["station_id"].unique().sort().to_list()
 

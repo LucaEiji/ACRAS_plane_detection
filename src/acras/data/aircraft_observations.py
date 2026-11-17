@@ -9,12 +9,12 @@ import json
 from collections.abc import Sequence
 from math import dist
 from pathlib import Path
-from typing import Literal
 
-import pandas as pd
+import polars as pl
 from pyproj import Transformer
 
 from acras.constants_secret import ACRAS_STATIONS
+from acras.data.loader import load_raw_aircraft_observations
 
 _TO_XYZ = Transformer.from_crs(
     "EPSG:4979",
@@ -23,59 +23,28 @@ _TO_XYZ = Transformer.from_crs(
 )
 
 
-def _extract_aircraft_observations(raw_dir: Path) -> pd.DataFrame:
-    """Read FLIGHTS rows, parse both timestamps as UTC, and sort by snapshot."""
-    chunks = sorted(raw_dir.glob("chunk_*.jsonl"))
-    if not chunks:
-        raise FileNotFoundError(f"No completed chunks found in {raw_dir}")
-
-    rows = []
-
-    for chunk in chunks:
-        with chunk.open(encoding="utf-8") as file:
-            for line in file:
-                if not line.strip():
-                    continue
-
-                message = json.loads(line)
-                if message["kind"] != "FLIGHTS":
-                    continue
-
-                for flight in message["flights"]:
-                    rows.append({**flight, "snapshot_time": message["time"]})
-
-    observations = pd.DataFrame(rows)
-
-    for column in ("snapshot_time", "positionTime"):
-        observations[column] = pd.to_datetime(
-            observations[column],
-            format="ISO8601",
-            utc=True,
-        )
-
-    return observations.sort_values("snapshot_time").reset_index(drop=True)
-
-
 def _add_aircraft_classification(
-    observations: pd.DataFrame,
+    observations: pl.DataFrame,
     aircraft_classes_path: Path,
-) -> pd.DataFrame:
+) -> pl.DataFrame:
     """Add engine_type from the last character of ICAO descriptions (e.g. L2J)."""
     with aircraft_classes_path.open(encoding="utf-8") as file:
         aircraft_types = json.load(file)
-    
-    result = observations.copy()
-    icao_codes = result["icaoTypeCode"].astype("string").str.strip().str.upper()
-    result["engine_type"] = icao_codes.map(
-        lambda code: aircraft_types.get(code, ["", "---", ""])[1][-1]
+    engine_types = {code: details[1][-1] for code, details in aircraft_types.items()}
+    icao_codes = (
+        pl.col("icaoTypeCode").cast(pl.String).str.strip_chars().str.to_uppercase()
     )
-    return result
+    return observations.with_columns(
+        icao_codes.replace_strict(engine_types, default="-").alias("engine_type")
+    )
 
 
 def _distance_to_station_m(p_lat, p_lon, p_alt, on_ground, s_lat, s_lon, s_alt):
     """Straight-line distance; heights must use the WGS84 ellipsoid."""
-    if pd.notna(on_ground) and on_ground:
+    if on_ground is True:
         p_alt = s_alt
+    if p_lat is None or p_lon is None or p_alt is None:
+        return None
 
     plane = _TO_XYZ.transform(p_lon, p_lat, p_alt)
     station = _TO_XYZ.transform(s_lon, s_lat, s_alt)
@@ -84,26 +53,29 @@ def _distance_to_station_m(p_lat, p_lon, p_alt, on_ground, s_lat, s_lon, s_alt):
 
 
 def _add_station_distances(
-    observations: pd.DataFrame, station_ids: Sequence[int]
-) -> pd.DataFrame:
-    result = observations.copy()
-    planes = observations[["latitude", "longitude", "baroAltitudeM", "onGround"]].to_numpy()
+    observations: pl.DataFrame, station_ids: Sequence[int]
+) -> pl.DataFrame:
+    result = observations
+    planes = observations.select("latitude", "longitude", "baroAltitudeM", "onGround")
 
     for station_id in station_ids:
         position = ACRAS_STATIONS[station_id]["coordinates"]
-        result[f"distance_to_{station_id}_m"] = [
-            _distance_to_station_m(plane[0], plane[1], plane[2], plane[3], *position)
-            for plane in planes
+        distances = [
+            _distance_to_station_m(lat, lon, altitude, on_ground, *position)
+            for lat, lon, altitude, on_ground in planes.iter_rows()
         ]
+        result = result.with_columns(
+            pl.Series(f"distance_to_{station_id}_m", distances, dtype=pl.Float64)
+        )
 
     return result
 
 
-def _remove_duplicate_observations(observations: pd.DataFrame) -> pd.DataFrame:
+def _remove_duplicate_observations(observations: pl.DataFrame) -> pl.DataFrame:
     """Keep the last observation per aircraft per snapshot."""
-    result = observations.drop_duplicates(["snapshot_time", "icao24"], keep="last")
-    result = result.sort_values("snapshot_time")
-    return result.reset_index(drop=True)
+    return observations.unique(
+        ["snapshot_time", "icao24"], keep="last", maintain_order=True
+    ).sort("snapshot_time", maintain_order=True)
 
 
 def prepare_aircraft_observations(
@@ -125,12 +97,12 @@ def prepare_aircraft_observations(
     """
     if output_file.suffix.lower() != ".csv":
         raise ValueError("output_file must have a .csv extension")
-    
-    observations = _extract_aircraft_observations(raw_dir)
+
+    observations = load_raw_aircraft_observations(raw_dir)
     observations = _remove_duplicate_observations(observations)
     observations = _add_aircraft_classification(observations, aircraft_classes_path)
     observations = _add_station_distances(observations, station_ids)
 
     output_file.parent.mkdir(parents=True, exist_ok=True)
-    observations.to_csv(output_file, index=False)
-    return len(observations)
+    observations.write_csv(output_file)
+    return observations.height

@@ -1,10 +1,44 @@
 """Load aircraft and acoustic observations as Polars DataFrames."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from itertools import islice
 from pathlib import Path
 
 import polars as pl
+
+SONIC_FEATURES = {
+    "lf_spectrogram": ("lf", "spectrogram"),
+    "vlf_spectrogram": ("vlf", "spectrogram"),
+    "lf_azimuth": ("lf", "azimuth"),
+    "vlf_azimuth": ("vlf", "azimuth"),
+    "lf_elevation": ("lf", "elevation"),
+    "vlf_elevation": ("vlf", "elevation"),
+}
+
+
+def iter_acras_messages(raw_dir: Path, kind: str) -> Iterator[dict]:
+    """Yield messages of the selected kind, one at a time."""
+    chunks = sorted(raw_dir.glob("chunk_*.jsonl"))
+    if not chunks:
+        raise FileNotFoundError(f"No completed chunks found in {raw_dir}")
+
+    for chunk in chunks:
+        with chunk.open(encoding="utf-8") as file:
+            for line in file:
+                if line.strip():
+                    message = json.loads(line)
+                    if message.get("kind") == kind:
+                        yield message
+
+
+def load_acras_messages(raw_dir: Path, kind: str) -> pl.DataFrame:
+    """Load one row per matching message, preserving nested fields unchanged."""
+    messages = iter_acras_messages(raw_dir, kind)
+    frames = []
+    while batch := list(islice(messages, 1000)):
+        frames.append(pl.from_dicts(batch, infer_schema_length=None))
+    return pl.concat(frames, how="diagonal_relaxed") if frames else pl.DataFrame()
 
 
 def load_aircraft_observations(input_file: Path) -> pl.DataFrame:
@@ -18,58 +52,50 @@ def load_aircraft_observations(input_file: Path) -> pl.DataFrame:
     return observations.with_columns(timestamps)
 
 
-def load_stations_sonic_observations(
+def load_raw_sonic_observations(
     raw_dir: Path,
     features: Sequence[str] = ("lf_spectrogram", "vlf_spectrogram"),
 ) -> pl.DataFrame:
-    """Read SONIC timestamps and full LF/VLF spectrograms from completed chunks.
+    """Load selected SONIC arrays with UTC timestamps."""
+    unknown = set(features) - SONIC_FEATURES.keys()
+    if unknown:
+        raise ValueError(f"Unknown SONIC features: {sorted(unknown)}")
 
-    Other message types are ignored. Duplicate station timestamps keep the
-    last record, and the result is sorted by time.
-    Each chunk is converted separately to avoid holding a day of Python lists.
-    """
-    chunks = sorted(raw_dir.glob("chunk_*.jsonl"))
-    if not chunks:
-        raise FileNotFoundError(f"No completed chunks found in {raw_dir}")
+    observations = load_acras_messages(raw_dir, kind="SONIC")
 
-    bands = {"lf_spectrogram": "lf", "vlf_spectrogram": "vlf"}
-    if set(features) - bands.keys():
-        raise ValueError(f"Supported features: {list(bands)}")
-    schema = {"station_id": pl.Int64, "time": pl.String}
+    schema = {"station_id": pl.Int64, "time": pl.Datetime("us", "UTC")}
     schema.update({feature: pl.List(pl.Float64) for feature in features})
 
-    frames = []
-    for chunk in chunks:
-        rows = []
-        with chunk.open(encoding="utf-8") as file:
-            for line in file:
-                if not line.strip():
-                    continue
-                message = json.loads(line)
-                if message["kind"] != "SONIC":
-                    continue
-                rows.append(
-                    {
-                        "station_id": message["stationId"],
-                        "time": message["time"],
-                        **{
-                            feature: (message.get(bands[feature]) or {}).get(
-                                "spectrogram"
-                            )
-                            for feature in features
-                        },
-                    }
-                )
+    if observations.is_empty():
+        return pl.DataFrame(schema=schema)
 
-        if rows:
-            frames.append(pl.DataFrame(rows, schema=schema))
-        del rows
+    columns = []
+    for feature in features:
+        band, field = SONIC_FEATURES[feature]
+        column = pl.col(band).struct.field(field)
+        columns.append(column.cast(pl.List(pl.Float64)).alias(feature))
 
-    observations = pl.concat(frames) if frames else pl.DataFrame(schema=schema)
-    return (
-        observations.with_columns(
-            pl.col("time").str.to_datetime(format="%+", time_zone="UTC")
-        )
-        .unique(["station_id", "time"], keep="last")
-        .sort("time")
+    timestamps = pl.col("time").str.to_datetime(format="%+", time_zone="UTC")
+
+    observations = observations.select(
+        pl.col("stationId").cast(pl.Int64).alias("station_id"),
+        timestamps,
+        *columns,
     )
+
+    observations = observations.unique(["station_id", "time"], keep="last")
+    return observations.sort("time")
+
+
+def load_raw_aircraft_observations(raw_dir: Path) -> pl.DataFrame:
+    """Load FLIGHTS messages as one row per aircraft, keeping the original fields."""
+    observations = load_acras_messages(raw_dir, kind="FLIGHTS")
+    observations = (
+        observations.select(pl.col("time").alias("snapshot_time"), "flights")
+        .explode("flights")
+        .drop_nulls("flights")
+        .unnest("flights")
+    )
+    timestamps = pl.col("snapshot_time", "positionTime").cast(pl.String)
+    timestamps = timestamps.str.to_datetime(format="%+", time_zone="UTC")
+    return observations.with_columns(timestamps).sort("snapshot_time")
