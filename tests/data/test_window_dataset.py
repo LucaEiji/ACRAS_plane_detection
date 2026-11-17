@@ -28,8 +28,20 @@ def test_features_match_only_their_station_and_window():
     assert result["lf_spectrogram"].to_list() == [[[0.0]], [[30.0]], [[100.0]], None]
 
 
-@pytest.mark.parametrize("seconds, expected", [(23, 0), (24, 1), (29, 1), (30, 0)])
-def test_labels_keep_the_last_six_seconds_rule(seconds, expected):
+@pytest.mark.parametrize(
+    "seconds, interval, expected",
+    [
+        (23, 6, 0),
+        (24, 6, 1),
+        (29, 6, 1),
+        (30, 6, 0),
+        (19, 10, 0),
+        (20, 10, 1),
+        (23, 10, 1),
+        (30, 10, 0),
+    ],
+)
+def test_labels_respect_the_final_interval(seconds, interval, expected):
     windows = _create_windows(START, START + timedelta(seconds=30), [1, 2], 30)
     aircraft = pl.DataFrame(
         {
@@ -39,7 +51,7 @@ def test_labels_keep_the_last_six_seconds_rule(seconds, expected):
             "distance_to_2_m": [3000.0],
         }
     )
-    result = _add_window_labels(windows, aircraft, 2000, ["J"])
+    result = _add_window_labels(windows, aircraft, 2000, ["J"], interval)
 
     assert result["label"].to_list() == [expected, 0]
 
@@ -71,7 +83,7 @@ def test_overlapping_windows_keep_all_matching_samples_and_labels(stride, counts
 
     features = _add_window_features(windows, sonic, ["lf_spectrogram"])
     features = features.sort("window_start")
-    labels = _add_window_labels(windows, aircraft, 2000, ["J"])
+    labels = _add_window_labels(windows, aircraft, 2000, ["J"], 6)
 
     assert features["sample_count"].to_list() == counts
     assert labels["label"].to_list() == [1] + [0] * (len(counts) - 1)

@@ -11,6 +11,7 @@ output_dir: data/processed/window_datasets
 window_seconds: 30
 stride: 30
 distance_threshold_m: 5000
+label_interval_seconds: 6
 engine_types: [J]
 features: [lf_spectrogram]
 remove_incomplete_windows: true

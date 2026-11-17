@@ -100,6 +100,7 @@ Settings are in `configs/window_dataset.yaml`. Override any setting using
 | `window_seconds` | `30` | Length of each window in seconds |
 | `stride` | `30` | Seconds between window starts |
 | `distance_threshold_m` | `5000` | Aircraft must be closer than this distance |
+| `label_interval_seconds` | `6` | Final seconds of each window checked for aircraft |
 | `engine_types` | `[J]` | Aircraft engine types that count toward label 1 |
 | `features` | `[lf_spectrogram]` | SONIC arrays to keep in each window |
 | `remove_incomplete_windows` | `true` | Require `window_seconds` SONIC samples, assuming one per second |
@@ -129,7 +130,7 @@ uv run python scripts/create_window_dataset.py date=2026-09-16 \
 
 These codes select aircraft used for labeling; they do not filter acoustic data.
 A window gets label 1 if a selected aircraft is within the distance threshold
-in its **final six seconds**. Otherwise it gets 0, including when aircraft
+in its **final `label_interval_seconds` seconds** (default: 6). Otherwise it gets 0, including when aircraft
 observations are missing. Grounded aircraft are not excluded.
 
 ### Features
@@ -181,10 +182,10 @@ uv run python scripts/create_window_dataset.py date=2026-09-16 \
 Results are saved as:
 
 ```text
-data/processed/window_datasets/30s_stride30s_J_5000m_complete/2026-09-16.parquet
+data/processed/window_datasets/30s_stride30s_J_5000m_label6s_complete/2026-09-16.parquet
 ```
 
-The folder records window length, stride, engine types, distance threshold, and
+The folder records window length, stride, engine types, distance threshold, label interval, and
 whether incomplete windows are removed (`complete`) or kept (`all`). Rerunning the same
 variant and date replaces its file. Use another `output_dir` when experimenting
 with different features or input datasets.

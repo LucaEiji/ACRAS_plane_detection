@@ -100,8 +100,11 @@ def _add_window_labels(
     aircraft: pl.DataFrame,
     distance_thresh_m: float,
     engine_types: Sequence[str],
+    label_interval_seconds: int,
 ) -> pl.DataFrame:
-    """Label matching aircraft in the final six seconds; unmatched windows get 0."""
+    """Label matching aircraft in the final interval; unmatched windows get 0."""
+    if label_interval_seconds <= 0:
+        raise ValueError("label_interval_seconds must be positive")
     aircraft = aircraft.filter(pl.col("engine_type").is_in(engine_types))
     results = []
 
@@ -121,7 +124,8 @@ def _add_window_labels(
             right_on="snapshot_time",
             allow_exact_matches=False,
         ).filter(
-            pl.col("snapshot_time") >= pl.col("window_end") - pl.duration(seconds=6),
+            pl.col("snapshot_time")
+            >= pl.col("window_end") - pl.duration(seconds=label_interval_seconds),
             pl.col("snapshot_time") >= pl.col("window_start"),
         )
 
@@ -148,6 +152,7 @@ def create_window_dataset(
     features: Sequence[str],
     engine_types: Sequence[str],
     remove_incomplete_windows: bool,
+    label_interval_seconds: int,
 ) -> int:
     """Create and save windows, optionally keeping only those with all samples.
 
@@ -164,7 +169,9 @@ def create_window_dataset(
 
     windows = _create_windows(start_time, end_time, station_ids, window_seconds, stride)
     windows = _add_window_features(windows, sonic, features)
-    windows = _add_window_labels(windows, aircraft, distance_threshold_m, engine_types)
+    windows = _add_window_labels(
+        windows, aircraft, distance_threshold_m, engine_types, label_interval_seconds
+    )
 
     if remove_incomplete_windows:
         windows = windows.filter(pl.col("sample_count") == window_seconds)

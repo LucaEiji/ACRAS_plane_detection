@@ -19,7 +19,8 @@ def main(cfg: DictConfig) -> None:
     completeness = "complete" if cfg.remove_incomplete_windows else "all"
     variant = (
         f"{cfg.window_seconds}s_stride{cfg.stride}s_"
-        f"{engines}_{cfg.distance_threshold_m}m_{completeness}"
+        f"{engines}_{cfg.distance_threshold_m}m_label{cfg.label_interval_seconds}s_"
+        f"{completeness}"
     )
     output_file = PROJECT_ROOT / cfg.output_dir / variant / f"{cfg.date}.parquet"
 
@@ -35,6 +36,7 @@ def main(cfg: DictConfig) -> None:
         features=list(cfg.features),
         engine_types=list(cfg.engine_types),
         remove_incomplete_windows=cfg.remove_incomplete_windows,
+        label_interval_seconds=cfg.label_interval_seconds,
     )
     print(f"Saved {count:,} windows to {output_file}")
 
