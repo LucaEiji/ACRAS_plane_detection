@@ -29,3 +29,6 @@ data/*
 # Keep output documentation while excluding generated artifacts.
 outputs/*
 !outputs/README.md
+
+# keep outside repository the secret constant
+constants_secret.py
