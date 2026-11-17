@@ -58,8 +58,9 @@ This reads `data/raw/acras_2026-09-16/chunk_*.jsonl` and writes
 It extracts flights, removes duplicate aircraft snapshots, and adds engine types
 and station distances. No windows or labels are created at this stage.
 
-Configuration lives in `configs/prepare_data.yaml`. Both stations and their
-coordinates come from `src/acras/constants.py`.
+Configuration lives in `configs/prepare_data.yaml`. Station IDs are selected
+there; coordinates come from the local `src/acras/constants_secret.py` file.
+The aircraft lookup is required at `data/raw/aircraft_types.json` by default.
 
 Override paths with Hydra's `key=value` syntax:
 
@@ -100,8 +101,8 @@ Settings are in `configs/window_dataset.yaml`. Override any setting using
 | `stride` | `30` | Seconds between window starts |
 | `distance_threshold_m` | `5000` | Aircraft must be closer than this distance |
 | `engine_types` | `[J]` | Aircraft engine types that count toward label 1 |
-| `features` | `[lf_spectrogram]` | Spectrograms to keep in each window |
-| `remove_incomplete_windows` | `true` | Keep only windows with one SONIC sample per second |
+| `features` | `[lf_spectrogram]` | SONIC arrays to keep in each window |
+| `remove_incomplete_windows` | `true` | Require `window_seconds` SONIC samples, assuming one per second |
 
 The distance threshold is an initial choice, not a validated rule. Stations
 are taken from the SONIC data. Paths can also be overridden with `aircraft_file`,
@@ -137,6 +138,10 @@ observations are missing. Grounded aircraft are not excluded.
 | --- | --- | --- |
 | `lf_spectrogram` | Yes | Full low-frequency spectra |
 | `vlf_spectrogram` | No | Full very-low-frequency spectra |
+| `lf_azimuth`, `vlf_azimuth` | No | Azimuth arrays |
+| `lf_elevation`, `vlf_elevation` | No | Elevation arrays |
+
+Requested bands and fields must exist in the raw data.
 
 Spectra are stored as time × frequency lists without averaging, padding, or
 interpolation. Each window also includes `sample_times`, `sample_count`,

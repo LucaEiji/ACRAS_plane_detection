@@ -1,7 +1,7 @@
 # ACRAS Machine Learning Project
 
-This repository is a lightweight starting point for reproducible machine
-learning experiments. It separates reusable Python code, configuration,
+This repository prepares ACRAS data for aircraft-detection machine learning
+experiments. It separates reusable Python code, configuration,
 datasets, generated artifacts, and exploratory work.
 
 ## Quick Start
@@ -10,15 +10,14 @@ Install [uv](https://docs.astral.sh/uv/) and synchronize the environment:
 
 ```bash
 uv sync
-cp .env.example .env
 ```
 
-Run the placeholder pipeline:
+Aircraft preparation requires a local `src/acras/constants_secret.py` defining
+`ACRAS_STATIONS`, available from the project maintainers, and the aircraft-type
+lookup described in [data/README.md](data/README.md).
 
-```bash
-uv run python scripts/preprocess.py
-uv run python scripts/train.py
-```
+The pipeline downloads a day, prepares aircraft observations, and creates labeled
+windows. See [scripts/README.md](scripts/README.md) for commands and options.
 
 Run the development checks:
 
@@ -37,6 +36,3 @@ uv run pytest
 - `scripts/`: Thin command-line entry points.
 - `src/acras/`: Reusable package code.
 - `tests/`: Automated tests.
-
-The project is an initial scaffold; replace the example pipeline with the
-project-specific data and modeling workflow as it develops.
