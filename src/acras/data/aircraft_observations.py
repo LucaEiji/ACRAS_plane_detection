@@ -14,7 +14,7 @@ from typing import Literal
 import pandas as pd
 from pyproj import Transformer
 
-from acras.constants import ACRAS_STATIONS
+from acras.constants_secret import ACRAS_STATIONS
 
 _TO_XYZ = Transformer.from_crs(
     "EPSG:4979",
