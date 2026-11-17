@@ -1,0 +1,16 @@
+defaults:
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+date: ???
+raw_dir: data/raw/acras_${date}
+output_file: data/interim/aircraft_observations/${date}.csv
+station_ids: [100000000, 100000050]
+aircraft_classes_path: data/raw/aircraft_types.json
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false
