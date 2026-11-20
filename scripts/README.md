@@ -8,16 +8,38 @@ Scripts are thin runnable entry points. Run them from the repository root with
 Download a full day for both default stations (ACRAS-1 and ACRAS-2):
 
 ```bash
-uv run python scripts/download_acras_day.py --date 2026-09-16
+uv run python scripts/download_acras_days.py 'dates=[2026-09-16]'
 ```
+
+For selected, non-consecutive days:
+
+```bash
+uv run python scripts/download_acras_days.py 'dates=[2026-09-16,2026-09-20,2026-10-03]'
+```
+
+Days are downloaded sequentially, with duplicates removed. Each day keeps its
+own folder and manifest. The API key is requested once before starting.
 
 All channels are included by default: `FLIGHTS`, `METEO`, `SONIC`.
 To select a subset (case-insensitive):
 
 ```bash
-uv run python scripts/download_acras_day.py --date 2026-09-16 \
-  --channels FLIGHTS SONIC
+uv run python scripts/download_acras_days.py 'dates=[2026-09-16]' \
+  'channels=[FLIGHTS,SONIC]'
 ```
+
+### Experiment presets
+
+Use the 12-month date selection instead of specifying `dates`:
+
+```bash
+uv run python scripts/download_acras_days.py experiments=download_12_months
+```
+
+The preset overrides dates in the download config; other settings stay unchanged
+unless overridden on the command line. Add `--cfg job --resolve` to preview
+without downloading. Confirm replay availability first. See
+[configuration experiments](../configs/README.md#experiments) for details.
 
 ### Output
 
@@ -33,11 +55,13 @@ Channel order and duplicates do not affect naming. Raw waveforms are not downloa
 
 ### Options and defaults
 
-- `--date YYYY-MM-DD`: required.
-- `--channels NAME [NAME ...]`: select channels; defaults to all three.
-- `--stations ID [ID ...]`: defaults to `100000000` and `100000050`.
-- `--output PATH`: override the directory; use separate paths for different selections.
-- Server, zone, timezone, and defaults live in `src/acras/constants.py`.
+Settings are in `configs/download_acras.yaml`:
+
+- `dates=[YYYY-MM-DD,...]`: required unless supplied by an experiment; dates need not be consecutive.
+- `channels=[FLIGHTS,METEO,SONIC]`: defaults to all three.
+- `station_ids=[100000000,100000050]`: default stations.
+- `output_dir=data/raw`: parent directory for daily folders.
+- Server, zone, and timezone live in `src/acras/constants.py`.
 
 Enter your API key at the hidden prompt. It is never saved. Rerun the same command
 to resume missing chunks. The manifest prevents mixing selections in one directory.
@@ -47,56 +71,65 @@ raw audio, so a standard 24-hour day is downloaded as 144 JSONL chunks.
 
 ## Prepare aircraft observations
 
-After downloading a day, run from the repository root:
+After downloading the selected days, run from the repository root:
 
 ```bash
-uv run python scripts/prepare_aircraft_observations.py date=2026-09-16
+uv run python scripts/prepare_aircraft_observations.py 'dates=[2026-09-16,2026-09-20]'
 ```
 
-This reads `data/raw/acras_2026-09-16/chunk_*.jsonl` and writes
-`data/interim/aircraft_observations/2026-09-16.csv`. Rerunning replaces the CSV.
+This reads each `data/raw/acras_<date>/` folder and writes one CSV per day to
+`data/interim/aircraft_observations/<date>.csv`. Rerunning replaces those CSVs.
 It extracts flights, removes duplicate aircraft snapshots, and adds engine types
 and station distances. No windows or labels are created at this stage.
 
-Configuration lives in `configs/prepare_data.yaml`. Station IDs are selected
+Days are processed sequentially, with duplicates removed. To reuse the download
+date preset, pass `experiments=download_12_months` instead of `dates=[...]`.
+
+Configuration lives in `configs/prepare_aircraft_observations.yaml`. Station IDs are selected
 there; coordinates come from the local `src/acras/constants_secret.py` file.
 The aircraft lookup is required at `data/raw/aircraft_types.json` by default.
 
 Override paths with Hydra's `key=value` syntax:
 
 ```bash
-uv run python scripts/prepare_aircraft_observations.py date=2026-09-16 \
-  raw_dir=data/raw/acras_2026-09-16_flights_sonic \
-  output_file=data/interim/my_flights.csv
+uv run python scripts/prepare_aircraft_observations.py 'dates=[2026-09-16]' \
+  raw_suffix=_flights_sonic \
+  output_dir=data/interim/my_flights
 ```
 
+`raw_suffix` is empty by default. Set it only for channel-specific raw folders,
+such as `_flights_sonic` for `acras_<date>_flights_sonic/`.
+
 Relative data paths are resolved against the repository root; absolute paths
-are also accepted. Only the CSV is written: Hydra run folders, configuration
+are also accepted. Only daily CSVs are written: Hydra run folders, configuration
 snapshots, and file logging are disabled.
 
 Inspect the resolved configuration without processing data:
 
 ```bash
-uv run python scripts/prepare_aircraft_observations.py date=2026-09-16 --cfg job --resolve
+uv run python scripts/prepare_aircraft_observations.py 'dates=[2026-09-16]' --cfg job --resolve
 ```
 
 ## Create the window dataset
 
-After downloading the day and preparing its aircraft observations, run:
+After downloading the selected days and preparing their aircraft observations, run:
 
 ```bash
-uv run python scripts/create_window_dataset.py date=2026-09-16
+uv run python scripts/create_window_dataset.py 'dates=[2026-09-16,2026-09-20]'
 ```
 
 Settings are in `configs/window_dataset.yaml`. Override any setting using
-`key=value` on the command line. The date covers a local calendar day in
+`key=value` on the command line. Each date covers a local calendar day in
 `Europe/Zurich`, like the downloader.
+
+Days run sequentially and produce separate Parquet files. You can also use
+`experiments=download_12_months` instead of `dates=[...]`.
 
 ### Options and defaults
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `date` | Required | Downloaded day, as `YYYY-MM-DD` |
+| `dates` | Required or supplied by an experiment | Selected days, as `[YYYY-MM-DD,...]` |
 | `window_seconds` | `30` | Length of each window in seconds |
 | `stride` | `30` | Seconds between window starts |
 | `distance_threshold_m` | `5000` | Aircraft must be closer than this distance |
@@ -106,8 +139,9 @@ Settings are in `configs/window_dataset.yaml`. Override any setting using
 | `remove_incomplete_windows` | `true` | Require `window_seconds` SONIC samples, assuming one per second |
 
 The distance threshold is an initial choice, not a validated rule. Stations
-are taken from the SONIC data. Paths can also be overridden with `aircraft_file`,
-`raw_dir`, and `output_dir`.
+are taken from the SONIC data. Paths can also be overridden with `aircraft_dir`,
+`raw_dir`, and `output_dir`. Use `raw_suffix=_flights_sonic` only for raw folders
+named `acras_<date>_flights_sonic/`; otherwise leave it empty.
 
 ### Aircraft engine types
 
@@ -124,7 +158,7 @@ are taken from the SONIC data. Paths can also be overridden with `aircraft_file`
 For example, count jets and turbine-powered propeller aircraft/helicopters:
 
 ```bash
-uv run python scripts/create_window_dataset.py date=2026-09-16 \
+uv run python scripts/create_window_dataset.py 'dates=[2026-09-16]' \
   'engine_types=[J,T]'
 ```
 
@@ -152,7 +186,7 @@ To keep both spectrograms, use a separate output directory to avoid replacing
 an LF-only dataset:
 
 ```bash
-uv run python scripts/create_window_dataset.py date=2026-09-16 \
+uv run python scripts/create_window_dataset.py 'dates=[2026-09-16]' \
   'features=[lf_spectrogram,vlf_spectrogram]' \
   output_dir=data/processed/window_datasets_lf_vlf
 ```
@@ -163,7 +197,7 @@ Both currently default to 30 seconds. To change the size without overlap,
 set both values:
 
 ```bash
-uv run python scripts/create_window_dataset.py date=2026-09-16 \
+uv run python scripts/create_window_dataset.py 'dates=[2026-09-16]' \
   window_seconds=60 stride=60
 ```
 
@@ -173,9 +207,15 @@ Smaller strides repeat samples and increase dataset size and memory use.
 To change the distance threshold and keep windows with missing samples:
 
 ```bash
-uv run python scripts/create_window_dataset.py date=2026-09-16 \
+uv run python scripts/create_window_dataset.py 'dates=[2026-09-16]' \
   distance_threshold_m=1500 remove_incomplete_windows=false
 ```
+
+### Window examples
+
+![Acoustic windows with different window sizes, strides, and labeling intervals](../docs/images/acoustic-window-examples.png)
+
+Examples showing how window size, stride, and labeling interval affect the dataset.
 
 ### Output
 
@@ -193,7 +233,7 @@ with different features or input datasets.
 Inspect the configuration without creating a dataset:
 
 ```bash
-uv run python scripts/create_window_dataset.py date=2026-09-16 --cfg job --resolve
+uv run python scripts/create_window_dataset.py 'dates=[2026-09-16]' --cfg job --resolve
 ```
 
 No Hydra run folders or log files are created.

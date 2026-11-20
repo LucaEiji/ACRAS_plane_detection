@@ -7,6 +7,7 @@ Engine types are looked up by ICAO aircraft type code.
 
 import json
 from collections.abc import Sequence
+from datetime import date
 from math import dist
 from pathlib import Path
 
@@ -106,3 +107,31 @@ def prepare_aircraft_observations(
     output_file.parent.mkdir(parents=True, exist_ok=True)
     observations.write_csv(output_file)
     return observations.height
+
+
+def prepare_aircraft_multi_days(
+    dates: Sequence[date],
+    raw_dir: Path,
+    output_dir: Path,
+    *,
+    station_ids: Sequence[int],
+    aircraft_classes_path: Path,
+    raw_suffix: str = "",
+) -> int:
+    """Prepare unique days sequentially and return the total observation count."""
+    days = sorted(set(dates))
+    if not days:
+        raise ValueError("Provide at least one date")
+
+    total = 0
+    for day in days:
+        output_file = output_dir / f"{day}.csv"
+        count = prepare_aircraft_observations(
+            raw_dir / f"acras_{day}{raw_suffix}",
+            output_file,
+            station_ids=station_ids,
+            aircraft_classes_path=aircraft_classes_path,
+        )
+        print(f"{day}: saved {count:,} observations to {output_file}")
+        total += count
+    return total

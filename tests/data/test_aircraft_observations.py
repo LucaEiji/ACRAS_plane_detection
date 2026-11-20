@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 import polars as pl
 import pytest
@@ -9,6 +10,7 @@ from acras.data.aircraft_observations import (
     _add_station_distances,
     _distance_to_station_m,
     _remove_duplicate_observations,
+    prepare_aircraft_multi_days,
     prepare_aircraft_observations,
 )
 from acras.data.loader import load_raw_aircraft_observations
@@ -105,3 +107,48 @@ def test_prepare_writes_enriched_observations(tmp_path):
     assert saved[0, "icao24"] == "012345"
     assert saved[0, "engine_type"] == "J"
     assert saved[0, f"distance_to_{station_id}_m"] == 0
+
+
+def test_prepare_multiple_days_with_suffix(tmp_path):
+    days = [date(2026, 9, 20), date(2026, 9, 16), date(2026, 9, 20)]
+    station_id = 100000000
+    lat, lon, altitude = ACRAS_STATIONS[station_id]["coordinates"]
+    for day in set(days):
+        folder = tmp_path / "raw" / f"acras_{day}_flights_sonic"
+        folder.mkdir(parents=True)
+        time = f"{day}T12:00:00Z"
+        flight = {
+            "icao24": "012345",
+            "icaoTypeCode": "A320",
+            "positionTime": time,
+            "latitude": lat,
+            "longitude": lon,
+            "baroAltitudeM": altitude,
+            "onGround": False,
+        }
+        message = {"kind": "FLIGHTS", "time": time, "flights": [flight]}
+        (folder / "chunk_001.jsonl").write_text(json.dumps(message))
+    lookup = tmp_path / "types.json"
+    lookup.write_text(json.dumps({"A320": ["Airbus A320", "L2J", "M"]}))
+    output = tmp_path / "interim"
+    output.mkdir()
+    (output / "2026-09-16.csv").write_text("old output")
+
+    count = prepare_aircraft_multi_days(
+        days,
+        tmp_path / "raw",
+        output,
+        station_ids=[station_id],
+        aircraft_classes_path=lookup,
+        raw_suffix="_flights_sonic",
+    )
+
+    assert count == 2
+    assert sorted(file.name for file in output.glob("*.csv")) == [
+        "2026-09-16.csv",
+        "2026-09-20.csv",
+    ]
+    for file in output.glob("*.csv"):
+        saved = pl.read_csv(file, schema_overrides={"icao24": pl.String})
+        assert saved["icao24"].to_list() == ["012345"]
+        assert saved["engine_type"].to_list() == ["J"]

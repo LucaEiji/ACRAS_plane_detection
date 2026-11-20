@@ -1,11 +1,14 @@
 defaults:
+  - _self_
+  - experiments: null
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
 
-date: ???
+dates: ???
 timezone: Europe/Zurich
-aircraft_file: data/interim/aircraft_observations/${date}.csv
-raw_dir: data/raw/acras_${date}
+aircraft_dir: data/interim/aircraft_observations
+raw_dir: data/raw
+raw_suffix: ""  # For example: _flights_sonic
 output_dir: data/processed/window_datasets
 
 window_seconds: 30
