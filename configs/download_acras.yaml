@@ -1,0 +1,17 @@
+defaults:
+  - _self_
+  - experiments: null
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+dates: ???
+station_ids: [100000000, 100000050]
+channels: [FLIGHTS, METEO, SONIC]
+output_dir: data/raw
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false
