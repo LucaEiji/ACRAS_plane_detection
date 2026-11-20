@@ -6,7 +6,7 @@ from datetime import date
 import hydra
 from omegaconf import DictConfig
 
-from acras.data.api_download import download_acras_days
+from acras.data.api_download import download_acras_mutli_days
 from acras.paths import PROJECT_ROOT
 
 
@@ -14,7 +14,7 @@ from acras.paths import PROJECT_ROOT
 def main(cfg: DictConfig) -> None:
     days = [date.fromisoformat(str(day)) for day in cfg.dates]
     api_key = getpass.getpass("Paste your ACRAS API key (hidden): ").strip()
-    count = download_acras_days(
+    count = download_acras_mutli_days(
         dates=days,
         api_key=api_key,
         station_ids=list(cfg.station_ids),

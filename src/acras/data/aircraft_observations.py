@@ -109,7 +109,7 @@ def prepare_aircraft_observations(
     return observations.height
 
 
-def prepare_aircraft_days(
+def prepare_aircraft_multi_days(
     dates: Sequence[date],
     raw_dir: Path,
     output_dir: Path,

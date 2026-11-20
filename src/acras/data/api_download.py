@@ -121,7 +121,7 @@ def _download_day(day, api_key, selection, output):
     return len(pending)
 
 
-def download_acras_days(
+def download_acras_mutli_days(
     dates: Sequence[date],
     api_key: str,
     station_ids: Sequence[int] = ACRAS_STATION_IDS,
