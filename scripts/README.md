@@ -211,6 +211,12 @@ uv run python scripts/create_window_dataset.py 'dates=[2026-09-16]' \
   distance_threshold_m=1500 remove_incomplete_windows=false
 ```
 
+### Window examples
+
+![Acoustic windows with different window sizes, strides, and labeling intervals](../docs/images/acoustic-window-examples.png)
+
+Examples showing how window size, stride, and labeling interval affect the dataset.
+
 ### Output
 
 Results are saved as:
