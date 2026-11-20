@@ -36,3 +36,7 @@ stations.json
 
 # keep outside repository the secret constant
 constants_secret.py
+
+# OpenCode local configuration
+/opencode.json
+/.opencode/
