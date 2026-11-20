@@ -1,9 +1,10 @@
 """Build station windows with full spectrograms and aircraft labels."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from math import ceil
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 
@@ -179,3 +180,58 @@ def create_window_dataset(
     output_file.parent.mkdir(parents=True, exist_ok=True)
     windows.write_parquet(output_file)
     return windows.height
+
+
+def create_window_dataset_multi_days(
+    dates: Sequence[date],
+    aircraft_dir: Path,
+    raw_dir: Path,
+    output_dir: Path,
+    *,
+    timezone: str,
+    window_seconds: int,
+    stride: int,
+    distance_threshold_m: float,
+    label_interval_seconds: int,
+    features: Sequence[str],
+    engine_types: Sequence[str],
+    remove_incomplete_windows: bool,
+    raw_suffix: str = "",
+) -> int:
+    """Build labeled acoustic windows for the selected days.
+
+    Process one local day at a time and save a daily Parquet in the variant folder.
+    Return the total number of saved windows.
+    """
+    days = sorted(set(dates))
+    if not days:
+        raise ValueError("Provide at least one date")
+
+    zone = ZoneInfo(timezone)
+    engines = "-".join(sorted(engine_types))
+    completeness = "complete" if remove_incomplete_windows else "all"
+    variant = (
+        f"{window_seconds}s_stride{stride}s_{engines}_"
+        f"{distance_threshold_m}m_label{label_interval_seconds}s_{completeness}"
+    )
+    total = 0
+    for day in days:
+        start = datetime.combine(day, time.min, zone)
+        output_file = output_dir / variant / f"{day}.parquet"
+        count = create_window_dataset(
+            aircraft_dir / f"{day}.csv",
+            raw_dir / f"acras_{day}{raw_suffix}",
+            output_file,
+            start_time=start,
+            end_time=start + timedelta(days=1),
+            distance_threshold_m=distance_threshold_m,
+            window_seconds=window_seconds,
+            stride=stride,
+            features=features,
+            engine_types=engine_types,
+            remove_incomplete_windows=remove_incomplete_windows,
+            label_interval_seconds=label_interval_seconds,
+        )
+        print(f"{day}: saved {count:,} windows to {output_file}")
+        total += count
+    return total
