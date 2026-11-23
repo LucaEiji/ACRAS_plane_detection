@@ -19,6 +19,8 @@ lookup described in [data/README.md](data/README.md).
 The pipeline downloads a day, prepares aircraft observations, and creates labeled
 windows. See [scripts/README.md](scripts/README.md) for commands and options.
 
+See [docs/models/README.md](docs/models/README.md) for the CNN baseline.
+
 Run the development checks:
 
 ```bash
