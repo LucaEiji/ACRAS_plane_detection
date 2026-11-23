@@ -9,6 +9,7 @@ dependencies = [
     "matplotlib>=3.11.2",
     "numpy>=2.0.0",
     "pandas>=2.2.0",
+    "plotly>=7.1.0",
     "polars>=2.1.0",
     "pyproj>=3.7.2",
     "pyyaml>=6.0.0",
@@ -18,10 +19,14 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "ipykernel>=7.4.0",
+    "matplotlib>=3.11.2",
+    "nbformat>=5.11.1",
     "pre-commit>=4.0.0",
     "pyright>=1.1.390",
     "pytest>=8.0.0",
     "ruff>=0.9.0",
+    "seaborn>=0.13.2",
 ]
 
 [tool.pytest.ini_options]

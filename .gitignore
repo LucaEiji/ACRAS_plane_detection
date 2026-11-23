@@ -30,5 +30,13 @@ data/*
 outputs/*
 !outputs/README.md
 
+# Confidential microphone information
+private/
+stations.json
+
 # keep outside repository the secret constant
 constants_secret.py
+
+# OpenCode local configuration
+/opencode.json
+/.opencode/
