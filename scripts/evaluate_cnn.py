@@ -13,7 +13,13 @@ import numpy as np
 import torch
 from sklearn.metrics import average_precision_score, precision_recall_curve
 from torch.utils.data import DataLoader
-from train_cnn import WindowDataset, chronological_split, load_windows, validate_days
+from train_cnn import (
+    WindowDataset,
+    chronological_split,
+    load_windows,
+    resolve_device,
+    validate_days,
+)
 
 from acras.models.cnn import build_model
 from acras.paths import PROJECT_ROOT
@@ -137,6 +143,8 @@ def evaluate_predictions(labels, probabilities, output_dir):
 def validation_predictions(checkpoint, device):
     """Rebuild the validation partition from the checkpoint configuration."""
     cfg = checkpoint["config"]
+    if cfg.get("smoke_test", False):
+        raise ValueError("Smoke checkpoints are not for full validation evaluation")
 
     def load(paths):
         resolved = [(PROJECT_ROOT / str(path)).resolve() for path in paths]
@@ -188,14 +196,13 @@ def main():
         "--device", default="cpu", help="PyTorch inference device (default: cpu)"
     )
     args = parser.parse_args()
+    device = resolve_device(args.device) if args.inference else None
     history = json.loads(args.metrics.read_text(encoding="utf-8"))["history"]
     args.output_dir.mkdir(parents=True, exist_ok=True)
     plot_history(history, args.output_dir)
     if args.inference:
         checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-        labels, probabilities = validation_predictions(
-            checkpoint, torch.device(args.device)
-        )
+        labels, probabilities = validation_predictions(checkpoint, device)
         evaluate_predictions(labels, probabilities, args.output_dir)
     print(f"Evaluation saved to {args.output_dir}")
 

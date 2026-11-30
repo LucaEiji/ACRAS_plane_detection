@@ -18,13 +18,15 @@ from acras.models.cnn import build_model
 from acras.paths import PROJECT_ROOT
 
 
-def load_windows(paths, feature, timezone):
+def load_windows(paths, feature, timezone, *, limit_per_file=None):
     """Load nested Polars lists and retain timestamps for leakage-safe splits."""
     rows = []
     zone = ZoneInfo(timezone)
     for path in paths:
         frame = pl.read_parquet(
-            path, columns=[feature, "label", "window_start", "window_end"]
+            path,
+            columns=[feature, "label", "window_start", "window_end"],
+            n_rows=limit_per_file,
         )
         for spectrum, label, start, end in frame.iter_rows():
             if (
@@ -193,6 +195,19 @@ class EarlyStopping:
         return self.patience > 0 and self.wait >= self.patience
 
 
+def resolve_device(requested):
+    if requested == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device(requested)
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(
+            f"Requested {requested}, but CUDA is unavailable "
+            f"(PyTorch {torch.__version__}, built for CUDA {torch.version.cuda}). "
+            "Check the GPU allocation and node driver with nvidia-smi."
+        )
+    return device
+
+
 @hydra.main(version_base=None, config_path="../configs", config_name="cnn")
 def main(cfg: DictConfig) -> None:
     if (
@@ -205,6 +220,22 @@ def main(cfg: DictConfig) -> None:
     stopping = EarlyStopping(
         cfg.get("early_stopping_patience", 0), cfg.get("early_stopping_min_delta", 0.0)
     )
+    smoke_test = cfg.get("smoke_test", False)
+    if smoke_test and (cfg.mode != "multi_day" or cfg.epochs != 1):
+        raise ValueError("Smoke testing requires mode=multi_day and epochs=1")
+    if smoke_test and (PROJECT_ROOT / cfg.output_dir).exists():
+        # The batch launcher reserves an empty directory before entering Python.
+        if any((PROJECT_ROOT / cfg.output_dir).iterdir()):
+            raise ValueError("Smoke testing requires an empty output directory")
+    device = resolve_device(cfg.device)
+    print(f"PyTorch {torch.__version__}; device={device}", flush=True)
+    if device.type == "cuda":
+        print(
+            f"CUDA {torch.version.cuda}; GPU: {torch.cuda.get_device_name(device)}",
+            flush=True,
+        )
+    if smoke_test:
+        print("SMOKE: using up to 8 windows per Parquet for one epoch.", flush=True)
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
@@ -213,6 +244,8 @@ def main(cfg: DictConfig) -> None:
         resolved = [(PROJECT_ROOT / str(path)).resolve() for path in paths]
         if len(resolved) != len(set(resolved)):
             raise ValueError("Duplicate paths within a split")
+        if smoke_test:
+            return load_windows(resolved, cfg.feature, cfg.timezone, limit_per_file=8)
         return load_windows(resolved, cfg.feature, cfg.timezone)
 
     if cfg.mode == "multi_day":
@@ -247,11 +280,6 @@ def main(cfg: DictConfig) -> None:
 
     train_loader, val_loader = loader(train_rows, True), loader(validation_rows)
     test_loader = loader(test_rows) if test_rows else None
-    device = (
-        torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        if cfg.device == "auto"
-        else torch.device(cfg.device)
-    )
     version = cfg.get("model", "v1")
     model = build_model(version, tuple(cfg.channels), cfg.dropout).to(
         device=device, memory_format=torch.channels_last

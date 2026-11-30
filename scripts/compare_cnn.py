@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 from evaluate_cnn import evaluate_predictions, plot_history, plt, validation_predictions
 from sklearn.metrics import precision_recall_curve
-from train_cnn import EarlyStopping
+from train_cnn import EarlyStopping, resolve_device
 
 from acras.paths import PROJECT_ROOT
 
@@ -137,5 +137,5 @@ if __name__ == "__main__":
     )
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
-    compare(args.root, torch.device(args.device))
+    compare(args.root, resolve_device(args.device))
     print(f"Comparison saved to {args.root}")

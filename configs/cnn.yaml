@@ -17,6 +17,7 @@ feature: lf_spectrogram
 output_dir: ${cnn_experiments.${experiment}.output_dirs.${model}}
 seed: 42
 device: auto  # auto, cpu, or cuda
+smoke_test: false  # Use epochs=1 and a separate output directory when enabled.
 batch_size: 32
 epochs: ${cnn_experiments.${experiment}.epochs}  # Maximum epochs
 early_stopping_patience: ${cnn_experiments.${experiment}.patience}  # 0 disables
