@@ -1,0 +1,30 @@
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+# multi_day: supply disjoint calendar-day files; test_files is optional.
+# single_day: supply train_files only; validation is chronological and exploratory.
+mode: multi_day
+train_files: []
+validation_files: []
+test_files: []
+validation_fraction: 0.2
+timezone: Europe/Zurich
+feature: lf_spectrogram
+output_dir: outputs/cnn
+seed: 42
+device: auto  # auto, cpu, or cuda
+batch_size: 32
+epochs: 20
+learning_rate: 0.001
+weight_decay: 0.0
+channels: [16, 32, 64]
+dropout: 0.3
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false

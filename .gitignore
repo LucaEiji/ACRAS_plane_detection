@@ -40,3 +40,4 @@ constants_secret.py
 # OpenCode local configuration
 /opencode.json
 /.opencode/
+/.opencode/
