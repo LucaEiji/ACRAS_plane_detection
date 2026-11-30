@@ -13,7 +13,7 @@ from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
-from acras.models.cnn import SpectrogramCNN
+from acras.models.cnn import build_model
 from acras.paths import PROJECT_ROOT
 
 
@@ -22,10 +22,19 @@ def load_windows(paths, feature, timezone):
     rows = []
     zone = ZoneInfo(timezone)
     for path in paths:
-        frame = pl.read_parquet(path, columns=[feature, "label", "window_start", "window_end"])
+        frame = pl.read_parquet(
+            path, columns=[feature, "label", "window_start", "window_end"]
+        )
         for spectrum, label, start, end in frame.iter_rows():
-            if start is None or end is None or start.utcoffset() is None or end.utcoffset() is None:
-                raise ValueError(f"Timezone-aware window timestamps are required: {path}")
+            if (
+                start is None
+                or end is None
+                or start.utcoffset() is None
+                or end.utcoffset() is None
+            ):
+                raise ValueError(
+                    f"Timezone-aware window timestamps are required: {path}"
+                )
             if end <= start:
                 raise ValueError(f"Invalid window interval in {path}")
             day = start.astimezone(zone).date()
@@ -36,7 +45,9 @@ def load_windows(paths, feature, timezone):
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"Invalid spectrogram in {path}") from exc
             if array.ndim != 2 or not array.size or not np.isfinite(array).all():
-                raise ValueError(f"Expected a finite, nonempty 2D spectrogram in {path}")
+                raise ValueError(
+                    f"Expected a finite, nonempty 2D spectrogram in {path}"
+                )
             if label not in (0, 1):
                 raise ValueError(f"Expected binary label in {path}, got {label!r}")
             rows.append((array, int(label), start, end, day))
@@ -58,7 +69,9 @@ def validate_days(*splits):
 def chronological_split(rows, validation_fraction):
     """Split one day by time and discard training windows crossing the boundary."""
     if not 0 < validation_fraction < 1 or len({row[4] for row in rows}) != 1:
-        raise ValueError("Single-day mode needs one calendar day and a fraction in (0, 1)")
+        raise ValueError(
+            "Single-day mode needs one calendar day and a fraction in (0, 1)"
+        )
     rows = sorted(rows, key=lambda row: row[2])
     index = int(len(rows) * (1 - validation_fraction))
     if index <= 0 or index >= len(rows):
@@ -75,7 +88,9 @@ def normalization_stats(rows):
     """Compute scalar population statistics from training spectra only."""
     count = sum(row[0].size for row in rows)
     mean = sum(np.sum(row[0], dtype=np.float64) for row in rows) / count
-    variance = sum(np.square(row[0].astype(np.float64) - mean).sum() for row in rows) / count
+    variance = (
+        sum(np.square(row[0].astype(np.float64) - mean).sum() for row in rows) / count
+    )
     std = float(np.sqrt(variance))
     return float(mean), std if std > 0 else 1.0
 
@@ -92,7 +107,9 @@ class WindowDataset(Dataset):
     def __getitem__(self, index):
         spectrum, label, *_ = self.rows[index]
         normalized = (spectrum - self.mean) / self.std
-        return torch.from_numpy(normalized).unsqueeze(0), torch.tensor(label, dtype=torch.float32)
+        return torch.from_numpy(normalized).unsqueeze(0), torch.tensor(
+            label, dtype=torch.float32
+        )
 
 
 def classification_metrics(labels, scores):
@@ -114,9 +131,22 @@ def classification_metrics(labels, scores):
         # Evaluate tied scores as a group.
         group_ends = np.r_[np.flatnonzero(np.diff(sorted_scores)), len(labels) - 1]
         cumulative_positives = np.cumsum(sorted_labels)[group_ends]
-        ap = float(np.sum(np.diff(np.r_[0, cumulative_positives]) * cumulative_positives / (group_ends + 1)) / (tp + fn))
-    return {"accuracy": (tp + tn) / len(labels), "precision": precision, "recall": recall,
-            "f1": f1, "pr_auc_average_precision": ap, "confusion_matrix": [[tn, fp], [fn, tp]]}
+        ap = float(
+            np.sum(
+                np.diff(np.r_[0, cumulative_positives])
+                * cumulative_positives
+                / (group_ends + 1)
+            )
+            / (tp + fn)
+        )
+    return {
+        "accuracy": (tp + tn) / len(labels),
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "pr_auc_average_precision": ap,
+        "confusion_matrix": [[tn, fp], [fn, tp]],
+    }
 
 
 def run_epoch(model, loader, loss_fn, device, optimizer=None):
@@ -142,11 +172,17 @@ def run_epoch(model, loader, loss_fn, device, optimizer=None):
 
 @hydra.main(version_base=None, config_path="../configs", config_name="cnn")
 def main(cfg: DictConfig) -> None:
-    if cfg.epochs < 1 or cfg.batch_size < 1 or cfg.learning_rate <= 0 or cfg.weight_decay < 0:
+    if (
+        cfg.epochs < 1
+        or cfg.batch_size < 1
+        or cfg.learning_rate <= 0
+        or cfg.weight_decay < 0
+    ):
         raise ValueError("Invalid training hyperparameters")
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
+
     def load(paths):
         resolved = [(PROJECT_ROOT / str(path)).resolve() for path in paths]
         if len(resolved) != len(set(resolved)):
@@ -163,21 +199,40 @@ def main(cfg: DictConfig) -> None:
     elif cfg.mode == "single_day":
         if cfg.validation_files or cfg.test_files:
             raise ValueError("Single-day mode uses train_files only")
-        train_rows, validation_rows = chronological_split(load(cfg.train_files), cfg.validation_fraction)
+        train_rows, validation_rows = chronological_split(
+            load(cfg.train_files), cfg.validation_fraction
+        )
         test_rows = None
         print("EXPLORATORY: single-day validation is not an independent evaluation.")
     else:
         raise ValueError("mode must be multi_day or single_day")
     mean, std = normalization_stats(train_rows)
     shape = train_rows[0][0].shape
+
     def loader(rows, shuffle=False):
-        return DataLoader(WindowDataset(rows, mean, std, shape), batch_size=cfg.batch_size, shuffle=shuffle)
+        # Keep training order independent of model initialization and dropout RNG.
+        generator = torch.Generator().manual_seed(cfg.seed) if shuffle else None
+        return DataLoader(
+            WindowDataset(rows, mean, std, shape),
+            batch_size=cfg.batch_size,
+            shuffle=shuffle,
+            generator=generator,
+        )
 
     train_loader, val_loader = loader(train_rows, True), loader(validation_rows)
     test_loader = loader(test_rows) if test_rows else None
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu") if cfg.device == "auto" else torch.device(cfg.device)
-    model = SpectrogramCNN(tuple(cfg.channels), cfg.dropout).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay)
+    device = (
+        torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        if cfg.device == "auto"
+        else torch.device(cfg.device)
+    )
+    version = cfg.get("model", "v1")
+    model = build_model(version, tuple(cfg.channels), cfg.dropout).to(
+        device=device, memory_format=torch.channels_last
+    )
+    optimizer = torch.optim.Adam(
+        model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay
+    )
     loss_fn = nn.BCEWithLogitsLoss()
     output_dir = PROJECT_ROOT / cfg.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -185,21 +240,39 @@ def main(cfg: DictConfig) -> None:
     for epoch in range(1, cfg.epochs + 1):
         train_metrics = run_epoch(model, train_loader, loss_fn, device, optimizer)
         val_metrics = run_epoch(model, val_loader, loss_fn, device)
-        history.append({"epoch": epoch, "train": train_metrics, "validation": val_metrics})
-        print(f"Epoch {epoch}: validation loss={val_metrics['loss']:.4f}, F1={val_metrics['f1']:.4f}")
+        history.append(
+            {"epoch": epoch, "train": train_metrics, "validation": val_metrics}
+        )
+        print(
+            f"Epoch {epoch}: validation loss={val_metrics['loss']:.4f}, "
+            f"F1={val_metrics['f1']:.4f}",
+            flush=True,
+        )
         if val_metrics["loss"] < best_loss:
             best_loss = val_metrics["loss"]
-            best_state = {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
-            torch.save({"model_state_dict": best_state, "epoch": epoch, "validation_loss": best_loss,
-                        "normalization": {"mean": mean, "std": std},
-                        "config": OmegaConf.to_container(cfg, resolve=True)}, output_dir / "best.pt")
-    result = {"mode": cfg.mode, "history": history}
+            best_state = {
+                key: value.detach().cpu().clone()
+                for key, value in model.state_dict().items()
+            }
+            torch.save(
+                {
+                    "model_state_dict": best_state,
+                    "epoch": epoch,
+                    "validation_loss": best_loss,
+                    "normalization": {"mean": mean, "std": std},
+                    "config": OmegaConf.to_container(cfg, resolve=True),
+                },
+                output_dir / "best.pt",
+            )
+    result = {"mode": cfg.mode, "model": version, "history": history}
     if test_loader is not None:
         if best_state is None:
             raise ValueError("No finite validation loss; cannot evaluate the test set")
         model.load_state_dict(best_state)
         result["test"] = run_epoch(model, test_loader, loss_fn, device)
-    (output_dir / "metrics.json").write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
+    (output_dir / "metrics.json").write_text(
+        json.dumps(result, indent=2, allow_nan=False), encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":

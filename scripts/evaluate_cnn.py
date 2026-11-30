@@ -13,10 +13,10 @@ import numpy as np
 import torch
 from sklearn.metrics import average_precision_score, precision_recall_curve
 from torch.utils.data import DataLoader
-
-from acras.models.cnn import SpectrogramCNN
-from acras.paths import PROJECT_ROOT
 from train_cnn import WindowDataset, chronological_split, load_windows, validate_days
+
+from acras.models.cnn import build_model
+from acras.paths import PROJECT_ROOT
 
 
 def plot_history(history, output_dir):
@@ -33,7 +33,11 @@ def plot_history(history, output_dir):
                 [epoch[split][key] for epoch in history],
                 label=split.capitalize(),
             )
-        ax.set(xlabel="Epoch", ylabel=title, title=f"Training and validation {title.lower()}")
+        ax.set(
+            xlabel="Epoch",
+            ylabel=title,
+            title=f"Training and validation {title.lower()}",
+        )
         ax.legend()
         fig.tight_layout()
         fig.savefig(output_dir / filename)
@@ -62,21 +66,33 @@ def evaluate_predictions(labels, probabilities, output_dir):
             or not np.isin(labels, [0, 1]).all()
             or not np.isfinite(probabilities).all()
             or np.any((probabilities < 0) | (probabilities > 1))):
-        raise ValueError("Expected nonempty binary labels and matching probabilities in [0, 1]")
+        raise ValueError(
+            "Expected nonempty binary labels and matching probabilities in [0, 1]"
+        )
 
-    ap = float(average_precision_score(labels, probabilities)) if np.any(labels == 1) else None
+    ap = (
+        float(average_precision_score(labels, probabilities))
+        if np.any(labels == 1)
+        else None
+    )
     precision, recall, _ = precision_recall_curve(labels, probabilities)
     fig, ax = plt.subplots()
-    ax.plot(recall, precision, label=f"AP = {ap:.3f}" if ap is not None else "AP undefined")
-    ax.set(xlabel="Recall", ylabel="Precision", title="Validation precision-recall curve",
-           xlim=(0, 1), ylim=(0, 1.05))
+    ax.plot(
+        recall, precision, label=f"AP = {ap:.3f}" if ap is not None else "AP undefined"
+    )
+    ax.set(
+        xlabel="Recall", ylabel="Precision", title="Validation precision-recall curve",
+        xlim=(0, 1), ylim=(0, 1.05),
+    )
     ax.legend()
     fig.tight_layout()
     fig.savefig(output_dir / "precision_recall.png")
     plt.close(fig)
 
     thresholds = np.linspace(0, 1, 101)
-    curve = [threshold_metrics(labels, probabilities, threshold) for threshold in thresholds]
+    curve = [
+        threshold_metrics(labels, probabilities, threshold) for threshold in thresholds
+    ]
     fig, ax = plt.subplots()
     for metric in ("precision", "recall", "f1"):
         ax.plot(thresholds, [row[metric] for row in curve], label=metric.capitalize())
@@ -87,8 +103,12 @@ def evaluate_predictions(labels, probabilities, output_dir):
     fig.savefig(output_dir / "threshold_scores.png")
     plt.close(fig)
 
-    comparison = [threshold_metrics(labels, probabilities, t) for t in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7)]
-    with (output_dir / "threshold_comparison.csv").open("w", newline="", encoding="utf-8") as file:
+    comparison = [
+        threshold_metrics(labels, probabilities, t)
+        for t in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7)
+    ]
+    csv_path = output_dir / "threshold_comparison.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, fieldnames=list(comparison[0]))
         writer.writeheader()
         writer.writerows(comparison)
@@ -115,7 +135,7 @@ def evaluate_predictions(labels, probabilities, output_dir):
 
 
 def validation_predictions(checkpoint, device):
-    """Rebuild the training partition using the checkpoint's resolved configuration."""
+    """Rebuild the validation partition from the checkpoint configuration."""
     cfg = checkpoint["config"]
 
     def load(paths):
@@ -127,7 +147,9 @@ def validation_predictions(checkpoint, device):
     if cfg["mode"] == "single_day":
         if cfg["validation_files"] or cfg["test_files"]:
             raise ValueError("Single-day mode uses train_files only")
-        train, validation = chronological_split(load(cfg["train_files"]), cfg["validation_fraction"])
+        train, validation = chronological_split(
+            load(cfg["train_files"]), cfg["validation_fraction"]
+        )
     elif cfg["mode"] == "multi_day":
         train, validation = load(cfg["train_files"]), load(cfg["validation_files"])
         test = load(cfg["test_files"]) if cfg["test_files"] else None
@@ -138,7 +160,9 @@ def validation_predictions(checkpoint, device):
     stats = checkpoint["normalization"]
     dataset = WindowDataset(validation, stats["mean"], stats["std"], train[0][0].shape)
     loader = DataLoader(dataset, batch_size=cfg["batch_size"], shuffle=False)
-    model = SpectrogramCNN(tuple(cfg["channels"]), cfg["dropout"]).to(device)
+    model = build_model(
+        cfg.get("model", "v1"), tuple(cfg["channels"]), cfg["dropout"]
+    ).to(device)
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
     labels, probabilities = [], []
@@ -151,18 +175,27 @@ def validation_predictions(checkpoint, device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--metrics", type=Path, default=PROJECT_ROOT / "outputs/cnn/metrics.json")
-    parser.add_argument("--checkpoint", type=Path, default=PROJECT_ROOT / "outputs/cnn/best.pt")
-    parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "outputs/cnn/evaluation")
-    parser.add_argument("--inference", action="store_true", help="Evaluate the saved validation partition")
-    parser.add_argument("--device", default="cpu", help="PyTorch inference device (default: cpu)")
+    default_root = PROJECT_ROOT / "outputs/cnn"
+    parser.add_argument("--metrics", type=Path, default=default_root / "metrics.json")
+    parser.add_argument("--checkpoint", type=Path, default=default_root / "best.pt")
+    parser.add_argument("--output-dir", type=Path, default=default_root / "evaluation")
+    parser.add_argument(
+        "--inference",
+        action="store_true",
+        help="Evaluate the saved validation partition",
+    )
+    parser.add_argument(
+        "--device", default="cpu", help="PyTorch inference device (default: cpu)"
+    )
     args = parser.parse_args()
     history = json.loads(args.metrics.read_text(encoding="utf-8"))["history"]
     args.output_dir.mkdir(parents=True, exist_ok=True)
     plot_history(history, args.output_dir)
     if args.inference:
         checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-        labels, probabilities = validation_predictions(checkpoint, torch.device(args.device))
+        labels, probabilities = validation_predictions(
+            checkpoint, torch.device(args.device)
+        )
         evaluate_predictions(labels, probabilities, args.output_dir)
     print(f"Evaluation saved to {args.output_dir}")
 

@@ -1,6 +1,6 @@
-# CNN baseline
+# CNN models
 
-The CNN baseline classifies ACRAS low-frequency (LF) acoustic spectrogram windows
+The CNN models classify ACRAS low-frequency (LF) acoustic spectrogram windows
 as aircraft-proximity positive or negative. The label is based on nearby aircraft
 observations, not confirmed acoustic audibility. With the default dataset settings,
 a positive label means a selected aircraft was within 5 km during the final six
@@ -9,9 +9,11 @@ for the labeling settings.
 
 ## Architecture
 
-The baseline takes input shaped `(batch, 1, 30, 801)` and uses three Conv2D
-blocks with 16, 32, and 64 channels. Each block has ReLU and MaxPool2D, followed
-by global average pooling, dropout, and a linear layer producing one logit.
+The spectrograms in these runs have shape `(batch, 1, 30, 801)`. Each CNN v1
+block uses a 3 × 3 convolution, ReLU, and 2 × 2 max pooling. The three blocks
+have 16, 32, and 64 channels. CNN v2 uses two blocks with 32 and 64 channels
+and adds batch normalization before each ReLU. Both models use adaptive average
+pooling to 1 × 1, dropout, and a linear layer that returns one logit.
 `BCEWithLogitsLoss` combines sigmoid and binary cross-entropy for training;
 Adam updates the model parameters.
 
@@ -36,7 +38,9 @@ Run commands from the repository root. Settings are in `configs/cnn.yaml` and
 can be overridden with Hydra `key=value` arguments. Defaults include multi-day
 mode, a 0.2 single-day validation fraction, `Europe/Zurich` timezone, seed 42,
 automatic device selection, batch size 32, 20 epochs, learning rate 0.001,
-zero weight decay, and dropout 0.3.
+zero weight decay, and dropout 0.3. Set `model=v2` to train CNN v2 and use a
+separate `output_dir` for that run. `model=v1` is the default; `channels` applies
+to v1 only.
 
 For the first exploratory run on 2026-09-16, using the default processed dataset
 path, run in PowerShell:
@@ -70,8 +74,9 @@ To also run checkpoint inference on the saved validation partition:
 uv run python scripts/evaluate_cnn.py --inference
 ```
 
-Inference reconstructs the split from the checkpoint configuration and uses its
-saved normalization. It requires the original input files and defaults to CPU;
+Inference reconstructs the model and split from the checkpoint configuration
+and uses its saved normalization. Older checkpoints default to v1. Inference
+requires the original input files and defaults to CPU;
 use `--device` to select another PyTorch device. Use `--metrics`, `--checkpoint`,
 and `--output-dir` to override the default paths. Plots are saved under
 `outputs/cnn/evaluation/` by default. History plots cover loss, F1, and average
@@ -86,7 +91,7 @@ curve across thresholds.
 
 ## Exploratory results
 
-The first single-day run produced these validation results:
+The original CNN v1 single-day run produced these validation results:
 
 | Threshold | Precision | Recall | F1 |
 | --- | --- | --- | --- |
@@ -112,10 +117,42 @@ performance. A single day cannot establish generalization, class imbalance affec
 the metrics, and proximity labels are only a proxy for audibility. Multi-day
 evaluation on disjoint days is planned.
 
+## CNN v1 versus CNN v2
+
+The comparison reruns CNN v1 alongside CNN v2 on the same 2026-09-16 data.
+The chronological 80/20 split contains 4,474 training windows and 1,119
+validation windows (196 positives). Both models trained on CPU for 20 epochs
+with the same batch order (seed 42), training-only normalization, and default
+hyperparameters. The original v1 run above used a different shuffling setup.
+
+```powershell
+$dataset = 'train_files=[data/processed/window_datasets/30s_stride30s_J_5000m_label6s_complete/2026-09-16.parquet]'
+foreach ($version in 'v1', 'v2') {
+    uv run --locked python scripts/train_cnn.py mode=single_day $dataset "model=$version" epochs=20 device=cpu "output_dir=outputs/cnn_comparison/$version"
+}
+uv run --locked python scripts/compare_cnn.py
+```
+
+The script writes `outputs/cnn_comparison/results.csv`, three plots under
+`outputs/cnn_comparison/figures/` (validation loss, precision-recall, and F1 by
+threshold), and an `evaluation/` directory inside each model's output directory.
+
+| Model | Best epoch | Validation loss | Average precision | Precision at 0.5 | Recall at 0.5 | F1 at 0.5 | F1 at 0.3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| CNN v1 | 18 | 0.3521 | 0.6034 | 0.7143 | 0.3316 | 0.4530 | 0.5296 |
+| CNN v2 | 16 | 0.3450 | 0.6088 | 0.7041 | 0.3520 | 0.4694 | 0.5230 |
+
+CNN v2 had slightly lower validation loss and higher average precision. Its F1
+was higher at 0.5 and lower at 0.3. Both checkpoints were selected by minimum
+loss on the same validation split used for this table. One day and one seed
+are not enough to tell whether the difference holds on other days or runs.
+The comparison also cannot isolate the effect of batch normalization from the
+changes in depth and channel counts.
+
 ## Tests
 
-Run the synthetic CNN and evaluation tests from the repository root:
+Run the synthetic model, evaluation, and comparison tests from the repository root:
 
 ```bash
-uv run pytest tests/test_cnn.py tests/test_evaluate_cnn.py
+uv run --locked pytest tests/test_cnn.py tests/test_evaluate_cnn.py tests/test_compare_cnn.py
 ```

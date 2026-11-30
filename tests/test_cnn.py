@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 import torch
 
-from acras.models.cnn import SpectrogramCNN
+from acras.models.cnn import SpectrogramCNN, build_model
 
 spec = importlib.util.spec_from_file_location(
     "train_cnn", Path(__file__).resolve().parents[1] / "scripts" / "train_cnn.py"
@@ -20,6 +20,20 @@ spec.loader.exec_module(train_cnn)
 
 def test_cnn_output_shape():
     assert SpectrogramCNN()(torch.zeros(3, 1, 30, 801)).shape == (3,)
+
+
+def test_v2_updates_batch_norm_and_returns_logits():
+    model = build_model("v2", (16, 32, 64), 0.3)
+    norms = [
+        layer for layer in model.modules() if isinstance(layer, torch.nn.BatchNorm2d)
+    ]
+    assert [layer.num_features for layer in norms] == [32, 64]
+    logits = model(torch.randn(3, 1, 6, 9))
+    assert logits.shape == (3,)
+    logits.sum().backward()
+    assert all(layer.num_batches_tracked.item() == 1 for layer in norms)
+    with pytest.raises(ValueError, match="Unknown CNN model"):
+        build_model("unknown", (16, 32, 64), 0.3)
 
 
 def test_parquet_loading_normalization_and_splits(tmp_path):
@@ -48,7 +62,8 @@ def test_classification_metrics():
     metrics = train_cnn.classification_metrics([1, 0, 1], [1.0, 1.0, -1.0])
     assert metrics["confusion_matrix"] == [[0, 1], [1, 1]]
     assert np.isclose(metrics["pr_auc_average_precision"], 7 / 12)
-    assert train_cnn.classification_metrics([0], [0.0])["pr_auc_average_precision"] is None
+    no_positive = train_cnn.classification_metrics([0], [0.0])
+    assert no_positive["pr_auc_average_precision"] is None
 
 
 def test_chronological_split_discards_overlapping_windows():
