@@ -99,6 +99,46 @@ def test_training_stops_on_plateau_and_saves_best_weights(tmp_path, monkeypatch)
     assert epoch == metrics.epochs_ran == len(metrics.history) == 6
 
 
+def test_explicit_cuda_does_not_fall_back_to_cpu(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    assert train_cnn.resolve_device("auto") == torch.device("cpu")
+    with pytest.raises(RuntimeError, match="CUDA is unavailable"):
+        train_cnn.resolve_device("cuda")
+
+
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_smoke_trains_on_bounded_absolute_parquets(tmp_path, version):
+    cfg = OmegaConf.load(Path(__file__).resolve().parents[1] / "configs/cnn.yaml")
+    cfg.device = "cpu"
+    cfg.model = version
+    cfg.smoke_test = True
+    cfg.epochs = 1
+    cfg.output_dir = str(tmp_path / "smoke" / version)
+    files = []
+    for day in (1, 2):
+        start = datetime(2026, 1, day, tzinfo=UTC)
+        starts = [start + timedelta(seconds=30 * i) for i in range(10)]
+        path = tmp_path / f"day{day}.parquet"
+        # The bad later labels are only safe to skip in the bounded smoke path.
+        pl.DataFrame(
+            {
+                "lf_spectrogram": [[[float(i)] * 4] * 4 for i in range(10)],
+                "label": [0, 1] * 4 + [-1, -1],
+                "window_start": starts,
+                "window_end": [t + timedelta(seconds=30) for t in starts],
+            }
+        ).write_parquet(path)
+        files.append(str(path))
+    cfg.train_files = files[:1]
+    cfg.validation_files = files[1:]
+    train_cnn.main.__wrapped__(cfg)
+    best = torch.load(Path(cfg.output_dir) / "best.pt", weights_only=True)
+    assert best["epoch"] == 1 and best["config"]["smoke_test"]
+    assert np.isfinite(best["validation_loss"])
+    with pytest.raises(ValueError, match="empty output directory"):
+        train_cnn.main.__wrapped__(cfg)
+
+
 def test_cnn_output_shape():
     assert SpectrogramCNN()(torch.zeros(3, 1, 30, 801)).shape == (3,)
 
