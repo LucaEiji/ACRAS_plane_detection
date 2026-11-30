@@ -3,25 +3,59 @@ defaults:
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
 
-# multi_day: supply disjoint calendar-day files; test_files is optional.
-# single_day: supply train_files only; validation is chronological and exploratory.
+# Opt in to the matched 12/2-day run with experiment=multi_day.
+# The default profile preserves explicit-file and exploratory single-day commands.
+experiment: legacy
 mode: multi_day
-train_files: []
-validation_files: []
+dataset_dir: data/processed/window_datasets/30s_stride30s_J_5000m_label6s_complete
+train_files: ${cnn_experiments.${experiment}.train_files}
+validation_files: ${cnn_experiments.${experiment}.validation_files}
 test_files: []
 validation_fraction: 0.2
 timezone: Europe/Zurich
 feature: lf_spectrogram
-output_dir: outputs/cnn
+output_dir: ${cnn_experiments.${experiment}.output_dirs.${model}}
 seed: 42
 device: auto  # auto, cpu, or cuda
 batch_size: 32
-epochs: 20
+epochs: ${cnn_experiments.${experiment}.epochs}  # Maximum epochs
+early_stopping_patience: ${cnn_experiments.${experiment}.patience}  # 0 disables
+early_stopping_min_delta: 0.0
 learning_rate: 0.001
 weight_decay: 0.0
 model: v1  # v1 or v2
 channels: [16, 32, 64]  # v1 only; v2 uses [32, 64]
 dropout: 0.3
+
+cnn_experiments:
+  legacy:
+    train_files: []
+    validation_files: []
+    output_dirs: {v1: outputs/cnn, v2: outputs/cnn}
+    epochs: 20
+    patience: 0
+  multi_day:
+    train_files:
+      - ${dataset_dir}/2025-11-16.parquet
+      - ${dataset_dir}/2025-12-16.parquet
+      - ${dataset_dir}/2026-01-16.parquet
+      - ${dataset_dir}/2026-02-16.parquet
+      - ${dataset_dir}/2026-03-16.parquet
+      - ${dataset_dir}/2026-04-16.parquet
+      - ${dataset_dir}/2026-05-23.parquet
+      - ${dataset_dir}/2026-06-16.parquet
+      - ${dataset_dir}/2026-07-16.parquet
+      - ${dataset_dir}/2026-08-16.parquet
+      - ${dataset_dir}/2026-09-16.parquet
+      - ${dataset_dir}/2026-10-16.parquet
+    validation_files:
+      - ${dataset_dir}/2026-03-23.parquet
+      - ${dataset_dir}/2026-09-21.parquet
+    output_dirs:
+      v1: outputs/cnn_comparison_multi_day/v1
+      v2: outputs/cnn_comparison_multi_day/v2
+    epochs: 50
+    patience: 3
 
 hydra:
   run:

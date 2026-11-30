@@ -8,6 +8,7 @@ from pathlib import Path
 import torch
 from evaluate_cnn import evaluate_predictions, plot_history, plt, validation_predictions
 from sklearn.metrics import precision_recall_curve
+from train_cnn import EarlyStopping
 
 from acras.paths import PROJECT_ROOT
 
@@ -45,6 +46,32 @@ def plot_comparison(runs, output_dir):
         plt.close(fig)
 
 
+def validate_history(history, checkpoint, directory):
+    config = checkpoint["config"]
+    max_epochs = config["epochs"]
+    if not 1 <= len(history) <= max_epochs:
+        raise ValueError(f"Invalid history length in {directory}")
+    stopping = EarlyStopping(
+        config.get("early_stopping_patience", 0),
+        config.get("early_stopping_min_delta", 0.0),
+    )
+    should_stop = False
+    for epoch, row in enumerate(history, 1):
+        if row["epoch"] != epoch:
+            raise ValueError(f"Nonconsecutive history epochs in {directory}")
+        should_stop = stopping.update(row["validation"]["loss"])
+        if should_stop and epoch < len(history):
+            raise ValueError(f"History continued past early stopping in {directory}")
+    if len(history) < max_epochs and not should_stop:
+        raise ValueError(f"History ended before early stopping in {directory}")
+    best = min(history, key=lambda row: row["validation"]["loss"])
+    if (
+        best["epoch"] != checkpoint["epoch"]
+        or best["validation"]["loss"] != checkpoint["validation_loss"]
+    ):
+        raise ValueError(f"History does not match checkpoint in {directory}")
+
+
 def compare(root, device):
     runs = {}
     for version in ("v1", "v2"):
@@ -57,10 +84,7 @@ def compare(root, device):
         config = checkpoint["config"]
         if config.get("model", "v1") != version:
             raise ValueError(f"Expected a {version} checkpoint in {directory}")
-        best = min(history, key=lambda row: row["validation"]["loss"])
-        if (len(history) != config["epochs"] or best["epoch"] != checkpoint["epoch"]
-                or best["validation"]["loss"] != checkpoint["validation_loss"]):
-            raise ValueError(f"History does not match checkpoint in {directory}")
+        validate_history(history, checkpoint, directory)
         runs[version] = {"checkpoint": checkpoint, "history": history}
 
     def settings(version):
@@ -83,10 +107,19 @@ def compare(root, device):
         plot_history(run["history"], output_dir)
         metrics = evaluate_predictions(labels, probabilities, output_dir)
         run.update(labels=labels, probabilities=probabilities, metrics=metrics)
+        epochs_ran = len(run["history"])
         for scores in metrics["threshold_comparison"]:
-            rows.append({"model": version, "best_epoch": checkpoint["epoch"],
-                         "validation_loss": checkpoint["validation_loss"],
-                         "average_precision": metrics["average_precision"], **scores})
+            rows.append(
+                {
+                    "model": version,
+                    "best_epoch": checkpoint["epoch"],
+                    "epochs_ran": epochs_ran,
+                    "stopped_early": epochs_ran < checkpoint["config"]["epochs"],
+                    "validation_loss": checkpoint["validation_loss"],
+                    "average_precision": metrics["average_precision"],
+                    **scores,
+                }
+            )
 
     figures = root / "figures"
     figures.mkdir(exist_ok=True)
