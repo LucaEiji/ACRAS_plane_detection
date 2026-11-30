@@ -3,6 +3,7 @@
 import json
 import random
 from datetime import timedelta
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 import hydra
@@ -170,6 +171,28 @@ def run_epoch(model, loader, loss_fn, device, optimizer=None):
     return metrics
 
 
+class EarlyStopping:
+    """Track consecutive epochs without a sufficient validation loss decrease."""
+
+    def __init__(self, patience, min_delta):
+        if patience < 0 or not isfinite(min_delta) or min_delta < 0:
+            raise ValueError("Invalid early stopping settings")
+        self.patience = patience
+        self.min_delta = min_delta
+        self.reference_loss = float("inf")
+        self.wait = 0
+
+    def update(self, loss):
+        if not isfinite(loss):
+            raise ValueError("Validation loss must be finite")
+        if loss < self.reference_loss - self.min_delta:
+            self.reference_loss = loss
+            self.wait = 0
+        else:
+            self.wait += 1
+        return self.patience > 0 and self.wait >= self.patience
+
+
 @hydra.main(version_base=None, config_path="../configs", config_name="cnn")
 def main(cfg: DictConfig) -> None:
     if (
@@ -179,6 +202,9 @@ def main(cfg: DictConfig) -> None:
         or cfg.weight_decay < 0
     ):
         raise ValueError("Invalid training hyperparameters")
+    stopping = EarlyStopping(
+        cfg.get("early_stopping_patience", 0), cfg.get("early_stopping_min_delta", 0.0)
+    )
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
@@ -236,10 +262,11 @@ def main(cfg: DictConfig) -> None:
     loss_fn = nn.BCEWithLogitsLoss()
     output_dir = PROJECT_ROOT / cfg.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
-    history, best_loss, best_state = [], float("inf"), None
+    history, best_loss, best_state, best_epoch = [], float("inf"), None, None
     for epoch in range(1, cfg.epochs + 1):
         train_metrics = run_epoch(model, train_loader, loss_fn, device, optimizer)
         val_metrics = run_epoch(model, val_loader, loss_fn, device)
+        should_stop = stopping.update(val_metrics["loss"])
         history.append(
             {"epoch": epoch, "train": train_metrics, "validation": val_metrics}
         )
@@ -250,6 +277,7 @@ def main(cfg: DictConfig) -> None:
         )
         if val_metrics["loss"] < best_loss:
             best_loss = val_metrics["loss"]
+            best_epoch = epoch
             best_state = {
                 key: value.detach().cpu().clone()
                 for key, value in model.state_dict().items()
@@ -264,10 +292,18 @@ def main(cfg: DictConfig) -> None:
                 },
                 output_dir / "best.pt",
             )
-    result = {"mode": cfg.mode, "model": version, "history": history}
+        if should_stop and epoch < cfg.epochs:
+            print(f"Early stopping at epoch {epoch}; best epoch was {best_epoch}.")
+            break
+    result = {
+        "mode": cfg.mode,
+        "model": version,
+        "best_epoch": best_epoch,
+        "epochs_ran": len(history),
+        "stopped_early": len(history) < cfg.epochs,
+        "history": history,
+    }
     if test_loader is not None:
-        if best_state is None:
-            raise ValueError("No finite validation loss; cannot evaluate the test set")
         model.load_state_dict(best_state)
         result["test"] = run_epoch(model, test_loader, loss_fn, device)
     (output_dir / "metrics.json").write_text(

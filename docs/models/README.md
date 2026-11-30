@@ -60,6 +60,33 @@ history and optional test metrics to `outputs/cnn/metrics.json`. The checkpoint
 includes the configuration and training normalization statistics. Set
 `output_dir` to use a different location.
 
+### Matched multi-day experiment
+
+Run from the repository root:
+
+```powershell
+uv run --locked python scripts/train_cnn.py experiment=multi_day model=v1
+uv run --locked python scripts/train_cnn.py experiment=multi_day model=v2
+uv run --locked python scripts/compare_cnn.py --root outputs/cnn_comparison_multi_day
+```
+
+The experiment uses 67,565 training windows from 12 dates (the 16th of each
+month from November 2025 through October 2026, with May 23 replacing May 16) and
+11,489 validation windows from March 23 and September 21, 2026. The trainer
+checks that the actual Europe/Zurich calendar dates do not overlap. The
+existing aircraft-proximity labels are proxies; missing FLIGHTS observations
+can look like negatives.
+
+Both models use the same splits, training-only normalization, seed, optimizer,
+and evaluation procedure. They train for at most 50 epochs with patience 3 and
+`min_delta=0` on validation loss. Each saves its lowest-validation-loss
+checkpoint under `outputs/cnn_comparison_multi_day/<model>/best.pt`. The
+comparison accepts runs that stop at different epochs and reports the best
+and actual epoch counts. Add `--cfg job --resolve` to preview either run.
+
+Selecting this experiment is optional. Single-day commands keep the original
+20-epoch default, no early stopping, and the existing chronological split.
+
 ## Evaluation
 
 Generate training and validation history plots from the saved metrics:
