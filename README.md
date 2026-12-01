@@ -20,6 +20,10 @@ The pipeline downloads a day, prepares aircraft observations, and creates labele
 windows. See [scripts/README.md](scripts/README.md) for commands and options.
 
 See [docs/models/README.md](docs/models/README.md) for the CNN baseline.
+For the SCITAS runs, see the [3 vs. 12 training days results and aggregate figures](docs/models/scitas-cnn-results.md),
+the [four-CNN error analysis](docs/models/scitas-cnn-results.md#error-analysis-at-the-selected-checkpoints),
+and the [local interactive notebook](sandbox/03_scitas_error_explorer.ipynb)
+([setup and private inputs](docs/models/README.md#local-scitas-error-explorer)).
 
 Run the development checks:
 

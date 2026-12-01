@@ -589,3 +589,280 @@ As an indirect check, between 06:00 and 22:00 the longest run with both stations
 **Prefer May 23 provisionally.** The swap gains 3,165 windows, raises combined coverage from **41.02% to 95.97%**, restores B, and more than halves A's missing slots. May 23 has positives at both stations across the day, but A's positive rate is also lower on the 2,204 local clock slots retained on both dates: **309 (14.02%)** versus **387 (17.56%)** on May 16. The difference is not explained solely by which clock slots were retained; real traffic differences and missed aircraft observations are both plausible. The coverage gain is verified; a label-quality gain is not.
 
 The audit's proposed follow-up was to obtain FLIGHTS availability summaries and check the reliability of positives and negatives. That follow-up is deferred for this proxy-label experiment.
+
+## Local SCITAS error explorer
+
+The [SCITAS report](scitas-cnn-results.md) has the three- vs. twelve-day results,
+the [four-CNN error analysis](scitas-cnn-results.md#error-analysis-at-the-selected-checkpoints),
+and aggregate figures. To inspect individual windows locally, open
+[sandbox/03_scitas_error_explorer.ipynb](../../sandbox/03_scitas_error_explorer.ipynb).
+
+### Inputs and local launch
+
+Place the original files at these paths, relative to the repository root:
+
+- `outputs/scitas_error_analysis/error_windows.csv`: the saved row-level export
+  from the four-checkpoint SCITAS evaluation.
+- `data/processed/window_datasets/30s_stride30s_J_5000m_label6s_complete/2026-03-23.parquet`
+  and `data/processed/window_datasets/30s_stride30s_J_5000m_label6s_complete/2026-09-21.parquet`:
+  the original validation files in their original row order.
+
+Ask the run owner for the absolute SCITAS directories of the archived export
+and validation files. With an authorized account on the course-approved host,
+copy only those three files. From the repository root in PowerShell:
+
+```powershell
+$Remote = '<your-login>@<course-approved-SCITAS-host>'
+$Export = '<absolute-SCITAS-export-directory>'
+$Parquets = '<absolute-SCITAS-validation-directory>'
+$Validation = 'data/processed/window_datasets/30s_stride30s_J_5000m_label6s_complete'
+New-Item -ItemType Directory -Force 'outputs/scitas_error_analysis', $Validation
+scp -o StrictHostKeyChecking=yes "${Remote}:${Export}/error_windows.csv" outputs/scitas_error_analysis/
+scp -o StrictHostKeyChecking=yes "${Remote}:${Parquets}/2026-03-23.parquet" "${Remote}:${Parquets}/2026-09-21.parquet" "$Validation/"
+```
+
+Use the normal SCITAS SSH/MFA workflow and verify the host key through the
+official channel before enrolling it. Keep these ignored files on an
+access-controlled disk and clear notebook outputs before sharing: the cards
+contain private spectra and individual predictions.
+
+In a local Python environment, run these commands from the repository root:
+
+```bash
+python -m pip install jupyterlab ipywidgets pyarrow pandas matplotlib tzdata
+python -m jupyterlab --ip=127.0.0.1 sandbox/03_scitas_error_explorer.ipynb
+```
+
+Select that environment's kernel and run all cells. For shared misses, choose
+**FN** and **All four wrong**. Scroll horizontally within each page; **Next page**
+advances to the next eight matches. The summary describes the whole selection.
+
+<details>
+<summary>Gallery implementation loaded by the notebook</summary>
+
+<!-- scitas-gallery-begin -->
+
+```python
+from base64 import b64encode
+from bisect import bisect_right
+from html import escape
+from io import BytesIO
+from itertools import accumulate
+from pathlib import Path
+
+import ipywidgets as W
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+from IPython.display import display
+from matplotlib.figure import Figure
+
+ZONE = "Europe/Zurich"
+MODELS = ("v1_3d", "v2_3d", "v1_12d", "v2_12d")
+PROBS = [f"p_{m}" for m in MODELS]
+LOGITS = [f"logit_{m}" for m in MODELS]
+WRONG = [f"wrong_{m}" for m in MODELS]
+DAYS = {"2026-03-23": (5746, 1265), "2026-09-21": (5743, 1206)}
+KEYS = ["station_id", "window_start", "window_end", "label"]
+PAGE = 8
+
+
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def scored_errors(csv_path, validation_dir):
+    columns = ["day", "local_start", "hour", "row_in_file", *KEYS, *PROBS, *LOGITS,
+               "models_wrong", *WRONG]
+    frame = pd.read_csv(csv_path, usecols=columns, dtype={"day": str})
+    check(not frame[columns].isna().any().any(), "Missing fields in score export")
+    check(not frame.duplicated(["day", "row_in_file"]).any(), "Duplicate row key")
+    check(set(frame.day) == set(DAYS) and frame.label.isin([0, 1]).all(),
+          "Unexpected validation dates or labels")
+    for col in ("window_start", "window_end"):
+        frame[col] = pd.to_datetime(frame[col], utc=True, format="mixed")
+    start = frame.window_start.dt.tz_convert(ZONE)
+    check(start.dt.strftime("%Y-%m-%d").eq(frame.day).all(), "Export day mismatch")
+    check(start.dt.hour.eq(frame.hour).all()
+          and pd.to_datetime(frame.local_start, utc=True, format="mixed").eq(frame.window_start).all(),
+          "Export local timestamps disagree with Europe/Zurich")
+    p = frame[PROBS].to_numpy(float)
+    logits = frame[LOGITS].to_numpy(float)
+    check(np.isfinite(p).all() and np.isfinite(logits).all(), "Nonfinite scores")
+    sigmoid = np.exp(-np.logaddexp(0, -logits))
+    check(((0 <= p) & (p <= 1)).all() and np.allclose(p, sigmoid, atol=1e-6),
+          "Probabilities do not correspond to logits")
+    preds = (logits >= 0).astype(int)
+    positive = frame.label.to_numpy() == 1
+    wrong = preds != positive[:, None]
+    votes = wrong.sum(axis=1)
+    check(all(pd.api.types.is_bool_dtype(frame[col]) for col in WRONG)
+          and np.array_equal(wrong, frame[WRONG].to_numpy())
+          and np.array_equal(votes, frame.models_wrong.to_numpy()),
+          "Export error flags disagree with labels and logits")
+    check((votes > 0).all(), "Export contains windows without errors")
+    check(tuple(wrong[~positive].sum(axis=0)) == (483, 327, 598, 324)
+          and tuple(wrong[positive].sum(axis=0)) == (1329, 1373, 1164, 1336),
+          "Error counts do not match the selected checkpoints")
+    for mask, expected in [(~positive, [0, 234, 95, 68, 276]),
+                           (positive, [0, 86, 51, 138, 1150])]:
+        check(np.bincount(votes[mask], minlength=5).tolist() == expected,
+              "Shared error histogram does not match the SCITAS summary")
+    frame["votes"] = votes
+    frame["kind"] = np.where(positive, "FN", "FP")
+    for i, model in enumerate(MODELS):
+        frame[f"pred_{model}"] = preds[:, i]
+
+    files = {}
+    for day, (n, n_positive) in DAYS.items():
+        path = validation_dir / f"{day}.parquet"
+        source = files[day] = pq.ParquetFile(path, pre_buffer=False)
+        check(set([*KEYS, "lf_spectrogram"]).issubset(source.schema_arrow.names),
+              f"Unexpected Parquet schema: {day}")
+        meta = source.read(columns=KEYS).to_pandas()
+        check(len(meta) == n and meta.label.eq(1).sum() == n_positive
+              and meta.label.isin([0, 1]).all() and not meta[KEYS].isna().any().any(),
+              f"Unexpected Parquet label support: {day}")
+        check(not meta.duplicated(["station_id", "window_start"]).any(),
+              f"Duplicate Parquet window key: {day}")
+        scores = frame.loc[frame.day == day]
+        idx = scores.row_in_file
+        check(pd.api.types.is_integer_dtype(idx) and idx.between(0, n - 1).all(),
+              f"Invalid row offsets: {day}")
+        # Check station, UTC start/end and proxy label for every referenced row.
+        for key in KEYS:
+            actual = meta.iloc[idx.to_numpy()][key].reset_index(drop=True)
+            expected = scores[key].reset_index(drop=True)
+            check(actual.eq(expected).all(), f"Parquet join mismatch: {day}, {key}")
+    return frame.sort_values(["window_start", "station_id"]), files
+
+
+def page_spectra(rows, files):
+    spectra = {}
+    for day, selected in rows.groupby("day"):
+        source = files[day]
+        starts = [0, *accumulate(source.metadata.row_group(i).num_rows
+                                 for i in range(source.num_row_groups))]
+        groups = {}
+        for index in selected.row_in_file:
+            group = bisect_right(starts, index) - 1
+            groups.setdefault(group, set()).add(index)
+        for group, targets in groups.items():
+            offset = starts[group]
+            for batch in source.iter_batches(
+                batch_size=64, row_groups=[group], columns=["lf_spectrogram"],
+            ):
+                end = offset + batch.num_rows
+                for index in sorted(targets.intersection(range(offset, end))):
+                    spectrum = np.asarray(batch.column(0)[index - offset].as_py(),
+                                          dtype=np.float32)
+                    check(spectrum.shape == (30, 801) and np.isfinite(spectrum).all(),
+                          f"Invalid spectrogram shape or values in {day}")
+                    spectra[day, index] = spectrum
+                    targets.remove(index)
+                if not targets:
+                    break
+                offset = end
+            check(not targets, f"Parquet read ended before selected windows: {day}")
+    return spectra
+
+
+def card(row, spectrum, low, high):
+    figure = Figure(figsize=(3.25, 2.0), layout="constrained")
+    ax = figure.subplots()
+    ax.imshow(spectrum.T, origin="lower", aspect="auto", interpolation="nearest",
+              extent=(0, 30, -0.5, 800.5), vmin=low, vmax=high)
+    ax.set(xlabel="Seconds", ylabel="Frequency bin")
+    with BytesIO() as buf:
+        figure.savefig(buf, format="png", dpi=100)
+        png = b64encode(buf.getvalue()).decode("ascii")
+    stamp = escape(row.window_start.tz_convert(ZONE).strftime("%Y-%m-%d %H:%M:%S %Z"))
+    lines = []
+    for model in MODELS:
+        wrong = row[f"wrong_{model}"]
+        color, status = ("#a32424", row.kind) if wrong else ("#22643b", "Agrees")
+        lines.append(f'<div style="color:{color}"><b>{status}</b> · {model}: '
+                     f'pred={row[f"pred_{model}"]}, p={row[f"p_{model}"]:.5f}</div>')
+    return ('<article style="flex:0 0 auto;padding:8px;border:1px solid #999;">'
+            '<strong>' + stamp + f' · station {int(row.station_id)}</strong><br>'
+            f'Proxy label: {int(row.label)} · wrong: {row.votes}/4'
+            f'<br><img alt="Spectrogram" src="data:image/png;base64,{png}">'
+            + ''.join(lines) + '</article>')
+
+
+def explore(frame, files):
+    all_ = "All"
+    kind = W.Dropdown(description="Error", options=[all_, "FP", "FN"])
+    model = W.Dropdown(description="Model", options=[all_, *MODELS])
+    day = W.Dropdown(description="Date", options=[all_, *sorted(DAYS)])
+    hour = W.Dropdown(description="Local hour", options=[all_, *range(24)])
+    station = W.Dropdown(description="Station", options=[all_, *sorted(frame.station_id.unique())])
+    shared = W.Checkbox(description="All four wrong", indent=False)
+    filters = [kind, model, day, hour, station, shared]
+    prev, next_ = W.Button(description="Previous page"), W.Button(description="Next page")
+    status, summary, view = W.HTML(), W.HTML(), W.HTML()
+    offset = 0
+
+    def render():
+        selected = frame
+        for widget, key in [(kind, "kind"), (day, "day"), (hour, "hour"), (station, "station_id")]:
+            if widget.value != all_:
+                selected = selected.loc[selected[key] == widget.value]
+        if model.value != all_:
+            selected = selected.loc[selected[f"wrong_{model.value}"]]
+        if shared.value:
+            selected = selected.loc[selected.votes == len(MODELS)]
+        total = len(selected)
+        prev.disabled = offset == 0
+        next_.disabled = offset + PAGE >= total
+        summary.value = view.value = ""
+        status.value = "No matching windows." if not total else "Loading selected page…"
+        if not total:
+            return
+        page = selected.iloc[offset:offset + PAGE]
+        try:
+            specs = page_spectra(page, files)
+            low, high = np.quantile(np.concatenate([s.ravel() for s in specs.values()]),
+                                    [0.02, 0.98])
+            if high <= low:
+                high = low + 1
+            cards = [card(row, specs[row.day, row.row_in_file], low, high)
+                     for _, row in page.iterrows()]
+        except (OSError, ValueError) as exc:
+            status.value = f"Cannot render page: {escape(str(exc))}"
+            return
+        status.value = (f"Showing {offset + 1}–{offset + len(page)} of {total:,} · "
+                        f"Shared page scale P2–P98: {low:.3g} to {high:.3g}")
+        quantiles = selected[PROBS].quantile([.1, .5, .9])
+        quantiles.index = ["P10", "Median", "P90"]
+        common = selected.loc[selected.votes.eq(len(MODELS)), "kind"]
+        summary.value = (f"<p>All four wrong in this selection: {len(common):,} "
+                         f"({common.eq('FP').sum():,} FP / {common.eq('FN').sum():,} FN)</p>"
+                         "<details><summary>Score quantiles for all matching windows"
+                         "</summary>" + quantiles.to_html(float_format="%.3f") + "</details>")
+        view.value = ('<div tabindex="0" aria-label="Scrollable spectrogram gallery" '
+                      'style="display:flex;overflow-x:auto;gap:12px;width:100%;">'
+                      + ''.join(cards) + '</div>')
+
+    def move(delta):
+        nonlocal offset
+        if (delta < 0 and not prev.disabled) or (delta > 0 and not next_.disabled):
+            offset += delta
+            render()
+
+    def reset(_):
+        nonlocal offset
+        offset = 0
+        render()
+
+    for widget in filters:
+        widget.observe(reset, names="value")
+    prev.on_click(lambda _: move(-PAGE))
+    next_.on_click(lambda _: move(PAGE))
+    render()
+    return W.VBox([W.GridBox(filters, layout=W.Layout(grid_template_columns="repeat(auto-fit, minmax(230px, 1fr))")),
+                   W.HBox([prev, next_]), status, summary, view])
+```
+
+</details>
