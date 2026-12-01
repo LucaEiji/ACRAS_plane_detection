@@ -253,6 +253,99 @@ mkdir -p "outputs/scitas/$RUN_ID"
 rsync -rt --ignore-existing "$REMOTE:$BASE/runs/$RUN_ID/" "outputs/scitas/$RUN_ID/"
 ```
 
+## SCITAS: three-day GPU experiment
+
+The `three_day` profile selects the first, a middle, and the last day of the
+12-day training set: **2025-11-16**, **2026-04-16**, and **2026-10-16**. It
+reuses the exact **2026-03-23** and **2026-09-21** validation files. Both models
+use the same settings as their 12-day counterparts, including the 50-epoch cap
+and early-stopping patience of three. The normalization procedure is unchanged:
+its statistics are fitted anew on the three training days only. The trainer
+still checks split disjointness using actual local window dates.
+
+Transfer the following source files together, preserving their paths, into a
+fresh project directory on SCITAS. Reuse the five original processed Parquet
+files from the 12-day experiment (transfer them only if they are not already
+available on the cluster).
+
+```text
+configs/cnn.yaml
+docs/models/README.md
+scripts/train_cnn.py
+src/acras/__init__.py
+src/acras/paths.py
+src/acras/models/cnn.py
+```
+
+From the new project root on the SCITAS login node, materialize the dedicated
+launcher and check its syntax:
+
+```bash
+launcher="$PWD/scripts/train_cnn_scitas_three_day.sbatch"
+awk '{sub(/\r$/, "")} /^<!-- three-day-sbatch-end -->/{exit} in_block && !/^```/{print} /^<!-- three-day-sbatch-begin -->/{in_block=1}' \
+  docs/models/README.md > "$launcher"
+test -s "$launcher" && bash -n "$launcher"
+```
+
+<!-- three-day-sbatch-begin -->
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -ne 3 || ( ${1:-} != v1 && ${1:-} != v2 ) ]]; then
+    echo 'Usage: train_cnn_scitas_three_day.sbatch {v1|v2} DATASET_DIR THREE_DAY_RUN_ROOT' >&2
+    exit 2
+fi
+model=$1
+dataset_dir=$2
+run_root=$3
+if [[ "$dataset_dir" != /* || ! -d "$dataset_dir" || "$run_root" != /* || ! -d "$run_root" ]]; then
+    echo 'Use absolute paths to the existing dataset and three-day run directories.' >&2
+    exit 2
+fi
+
+cd "${SLURM_SUBMIT_DIR:?Submit from the project root}"
+python="${ACRAS_CUDA_VENV:-$HOME/acras-env/.venv}/bin/python"
+test -x "$python"
+export PYTHONPATH="$PWD/src"
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
+nvidia-smi
+"$python" -c 'import sys, torch; sys.exit(0 if torch.version.cuda == "12.6" and torch.cuda.is_available() else "Expected the CUDA 12.6 PyTorch build and a visible GPU")'
+
+output_dir="$run_root/$model"
+mkdir -- "$output_dir"
+exec "$python" -u scripts/train_cnn.py \
+    experiment=three_day "model=$model" device=cuda "dataset_dir=$dataset_dir" \
+    "output_dir=$output_dir"
+```
+<!-- three-day-sbatch-end -->
+
+Set `PARQUETS` to the directory from the 12-day run, and use the same
+course-approved account and L40S GPU partition/resource syntax. From the
+three-day project root, run:
+
+```bash
+PARQUETS="/work/cs-433/$USER/acras/parquets"
+read -r -p 'SCITAS Slurm account: ' ACCOUNT
+read -r -p 'SCITAS L40S partition: ' PARTITION
+read -r -p 'Slurm L40S GPU request (as used for the 12-day runs): ' GPU_REQUEST
+mkdir -p "$HOME/acras-three-day/runs"
+RUN_ROOT=$(mktemp -d "$HOME/acras-three-day/runs/run.XXXXXXXX")
+mkdir "$RUN_ROOT/logs"
+resources=(--account="$ACCOUNT" --partition="$PARTITION" --nodes=1 --ntasks=1
+           --gres="$GPU_REQUEST" --cpus-per-task=4 --mem=32G --time=12:00:00)
+sbatch "${resources[@]}" --job-name=acras-three-day-v1 \
+  --output="$RUN_ROOT/logs/%x-%j.log" "$launcher" v1 "$PARQUETS" "$RUN_ROOT"
+sbatch "${resources[@]}" --job-name=acras-three-day-v2 \
+  --output="$RUN_ROOT/logs/%x-%j.log" "$launcher" v2 "$PARQUETS" "$RUN_ROOT"
+```
+
+The jobs write to `$RUN_ROOT/v1` and `$RUN_ROOT/v2`; the launcher refuses to
+reuse either model directory. The dedicated launcher uses the existing CUDA 12.6
+virtual environment directly and does not sync or install packages. Set and
+export `ACRAS_CUDA_VENV` before submission if the environment is outside
+`$HOME/acras-env/.venv`.
+
 ## Evaluation
 
 Generate training and validation history plots from the saved metrics:

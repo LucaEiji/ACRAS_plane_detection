@@ -3,7 +3,7 @@ defaults:
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
 
-# Opt in to the matched 12/2-day run with experiment=multi_day.
+# Opt in to the matched 12/2-day or 3/2-day run with experiment=multi_day or three_day.
 # The default profile preserves explicit-file and exploratory single-day commands.
 experiment: legacy
 mode: multi_day
@@ -57,6 +57,17 @@ cnn_experiments:
       v2: outputs/cnn_comparison_multi_day/v2
     epochs: 50
     patience: 3
+  three_day:
+    train_files:
+      - ${dataset_dir}/2025-11-16.parquet
+      - ${dataset_dir}/2026-04-16.parquet
+      - ${dataset_dir}/2026-10-16.parquet
+    validation_files: ${cnn_experiments.multi_day.validation_files}
+    output_dirs:
+      v1: outputs/cnn_comparison_three_day/v1
+      v2: outputs/cnn_comparison_three_day/v2
+    epochs: ${cnn_experiments.multi_day.epochs}
+    patience: ${cnn_experiments.multi_day.patience}
 
 hydra:
   run:
