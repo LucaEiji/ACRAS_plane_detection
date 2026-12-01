@@ -1,0 +1,239 @@
+"""Train the LF CNN with day-based splits and training-only normalization."""
+
+import json
+import random
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import torch
+from sklearn.metrics import average_precision_score, confusion_matrix
+from torch import nn
+from torch.utils.data import DataLoader
+
+from acras.data.lf_spectrogram_dataset import LfSpectrogramDataset
+from acras.model.jet_detector import AirplaneCNN
+
+
+def check_inputs(splits, output_dir, time_bins):
+    """Check files, day-based splits, and training labels."""
+    if not all(splits):
+        raise ValueError("All splits must contain files")
+
+    files = [file for split in splits for file in split]
+    if len(set(files)) != len(files):
+        raise ValueError("Splits contain overlapping or duplicate files")
+
+    seen_days = set()
+    for split in splits:
+        days = {file.stem for file in split}
+        if seen_days & days:
+            raise ValueError("Keep files from the same day in the same split")
+        seen_days.update(days)
+
+    if any(
+        (output_dir / name).exists()
+        for name in ("best.pt", "history.csv", "metrics.json")
+    ):
+        raise FileExistsError("Choose a new output directory for each run")
+
+    for file in files:
+        if not file.is_file():
+            raise FileNotFoundError(file)
+
+    for split in splits:
+        if len(LfSpectrogramDataset(split, time_bins=time_bins)) == 0:
+            raise ValueError("Every split must contain at least one window")
+
+    labels = pl.concat(
+        [pl.read_parquet(file, columns=["label"]) for file in splits[0]]
+    )["label"].to_list()
+    if set(labels) != {0, 1}:
+        raise ValueError("Training data must contain both binary classes, 0 and 1")
+    return labels.count(0), labels.count(1)
+
+
+def classification_metrics(targets, probabilities, threshold=0.5):
+    """Compute binary metrics from probabilities; AP needs both classes."""
+    predictions = np.asarray(probabilities) >= threshold
+    tn, fp, fn, tp = confusion_matrix(targets, predictions, labels=[0, 1]).ravel()
+
+    return {
+        "precision": float(tp / max(tp + fp, 1)),
+        "recall": float(tp / max(tp + fn, 1)),
+        "f1": float(2 * tp / max(2 * tp + fp + fn, 1)),
+        "average_precision": (
+            float(average_precision_score(targets, probabilities))
+            if len(set(targets)) == 2
+            else None
+        ),
+        "tn": int(tn),
+        "fp": int(fp),
+        "fn": int(fn),
+        "tp": int(tp),
+    }
+
+
+def run_epoch(model, loader, criterion, device, optimizer=None, threshold=0.5):
+    """Train when an optimizer is supplied; otherwise evaluate without gradients."""
+    model.train(optimizer is not None)
+    total_loss, targets, probabilities = 0.0, [], []
+    with torch.set_grad_enabled(optimizer is not None):
+        for lf, labels in loader:
+            lf, labels = lf.to(device), labels.to(device)
+            if optimizer is not None:
+                optimizer.zero_grad(set_to_none=True)
+            logits = model(lf)
+            loss = criterion(logits, labels)
+            if not torch.isfinite(loss):
+                raise ValueError("Loss is not finite")
+            if optimizer is not None:
+                loss.backward()
+                optimizer.step()
+            total_loss += loss.item() * labels.numel()
+            targets.extend(labels.detach().reshape(-1).cpu().tolist())
+            probabilities.extend(logits.detach().sigmoid().reshape(-1).cpu().tolist())
+    if not targets:
+        raise ValueError("Cannot run an epoch on an empty split")
+
+    return {
+        "loss": total_loss / len(targets),
+        "count": len(targets),
+        **classification_metrics(targets, probabilities, threshold),
+    }
+
+
+def train_model(
+    train_files,
+    val_files,
+    test_files,
+    output_dir,
+    *,
+    time_bins=30,
+    batch_size=32,
+    epochs=20,
+    learning_rate=0.001,
+    weight_decay=0.0001,
+    balance_classes=True,
+    threshold=0.5,
+    seed=42,
+    device="auto",
+):
+    """Train, restore the best validation checkpoint, then test once."""
+    if batch_size <= 0 or epochs <= 0 or learning_rate <= 0 or weight_decay < 0:
+        raise ValueError(
+            "Use positive batch_size, epochs, learning_rate; weight_decay >= 0"
+        )
+    if not 0 < threshold < 1:
+        raise ValueError("threshold must be between 0 and 1")
+    splits = [
+        [Path(file).resolve() for file in files]
+        for files in (train_files, val_files, test_files)
+    ]
+    train_files, val_files, test_files = splits
+    output_dir = Path(output_dir)
+
+    negatives, positives = check_inputs(splits, output_dir, time_bins)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    if device == "auto":
+        device = "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+        elif torch.backends.mps.is_available():
+            device = "mps"
+
+    torch.manual_seed(seed)
+    rng = random.Random(seed)
+    generator = torch.Generator().manual_seed(seed)
+
+    # Use training statistics to normalize every split.
+    train_data = LfSpectrogramDataset(train_files, time_bins=time_bins)
+    mean, std = train_data.fit_normalization()
+    del train_data
+
+    def make_loader(files, shuffle=False):
+        data = LfSpectrogramDataset(files, time_bins=time_bins, mean=mean, std=std)
+        return DataLoader(
+            data,
+            batch_size=batch_size,
+            shuffle=shuffle and len(data) > 0,
+            num_workers=0,
+            generator=generator,
+        )
+
+    model = AirplaneCNN(time_bins=time_bins).to(device)
+    pos_weight = negatives / positives if balance_classes else 1.0
+    criterion = nn.BCEWithLogitsLoss(
+        pos_weight=torch.tensor(pos_weight, dtype=torch.float32, device=device)
+    )
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=learning_rate, weight_decay=weight_decay
+    )
+
+    print(
+        f"Device: {device} | Training labels: "
+        f"{negatives} negative, {positives} positive",
+        flush=True,
+    )
+
+    history, best_loss = [], float("inf")
+    checkpoint_file = output_dir / "best.pt"
+
+    for epoch in range(1, epochs + 1):
+        # Shuffle days, then shuffle windows within each day.
+        loss_sum, count = 0.0, 0
+        for file in rng.sample(train_files, len(train_files)):
+            loader = make_loader([file], shuffle=True)
+            if len(loader):
+                training = run_epoch(
+                    model, loader, criterion, device, optimizer, threshold
+                )
+                loss_sum += training["loss"] * training["count"]
+                count += training["count"]
+            del loader
+
+        validation = run_epoch(
+            model, make_loader(val_files), criterion, device, threshold=threshold
+        )
+        history.append(
+            {
+                "epoch": epoch,
+                "train_loss": loss_sum / count,
+                **{f"val_{key}": value for key, value in validation.items()},
+            }
+        )
+        pl.DataFrame(history).write_csv(output_dir / "history.csv")
+
+        print(
+            f"Epoch {epoch}/{epochs} | train {loss_sum / count:.4f} | "
+            f"val {validation['loss']:.4f} | F1 {validation['f1']:.3f}",
+            flush=True,
+        )
+
+        if validation["loss"] < best_loss:
+            best_loss = validation["loss"]
+            torch.save(
+                {
+                    "model_state_dict": model.state_dict(),
+                    "time_bins": time_bins,
+                    "mean": mean,
+                    "std": std,
+                    "threshold": threshold,
+                    "pos_weight": pos_weight,
+                    "epoch": epoch,
+                    "val_loss": best_loss,
+                },
+                checkpoint_file,
+            )
+
+    checkpoint = torch.load(checkpoint_file, map_location=device, weights_only=True)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    metrics = run_epoch(
+        model, make_loader(test_files), criterion, device, threshold=threshold
+    )
+    (output_dir / "metrics.json").write_text(
+        json.dumps(metrics, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    return metrics
