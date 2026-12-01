@@ -7,15 +7,15 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import torch
+from hydra.utils import get_class
 from sklearn.metrics import average_precision_score, confusion_matrix
 from torch import nn
 from torch.utils.data import DataLoader
 
 from acras.data.lf_spectrogram_dataset import LfSpectrogramDataset
-from acras.model.jet_detector import AirplaneCNN
 
 
-def check_inputs(splits, output_dir, time_bins):
+def check_inputs(splits, output_dir, time_bins, dataset_cls=LfSpectrogramDataset):
     """Check files, day-based splits, and training labels."""
     if not all(splits):
         raise ValueError("All splits must contain files")
@@ -42,7 +42,7 @@ def check_inputs(splits, output_dir, time_bins):
             raise FileNotFoundError(file)
 
     for split in splits:
-        if len(LfSpectrogramDataset(split, time_bins=time_bins)) == 0:
+        if len(dataset_cls(split, time_bins=time_bins)) == 0:
             raise ValueError("Every split must contain at least one window")
 
     labels = pl.concat(
@@ -118,6 +118,8 @@ def train_model(
     threshold=0.5,
     seed=42,
     device="auto",
+    model_class="acras.model.jet_detector.AirplaneCNN",
+    dataset_class="acras.data.lf_spectrogram_dataset.LfSpectrogramDataset",
 ):
     """Train, restore the best validation checkpoint, then test once."""
     if batch_size <= 0 or epochs <= 0 or learning_rate <= 0 or weight_decay < 0:
@@ -133,7 +135,8 @@ def train_model(
     train_files, val_files, test_files = splits
     output_dir = Path(output_dir)
 
-    negatives, positives = check_inputs(splits, output_dir, time_bins)
+    dataset_cls = get_class(dataset_class)
+    negatives, positives = check_inputs(splits, output_dir, time_bins, dataset_cls)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if device == "auto":
@@ -148,12 +151,12 @@ def train_model(
     generator = torch.Generator().manual_seed(seed)
 
     # Use training statistics to normalize every split.
-    train_data = LfSpectrogramDataset(train_files, time_bins=time_bins)
+    train_data = dataset_cls(train_files, time_bins=time_bins)
     mean, std = train_data.fit_normalization()
     del train_data
 
     def make_loader(files, shuffle=False):
-        data = LfSpectrogramDataset(files, time_bins=time_bins, mean=mean, std=std)
+        data = dataset_cls(files, time_bins=time_bins, mean=mean, std=std)
         return DataLoader(
             data,
             batch_size=batch_size,
@@ -162,7 +165,7 @@ def train_model(
             generator=generator,
         )
 
-    model = AirplaneCNN(time_bins=time_bins).to(device)
+    model = get_class(model_class)(time_bins=time_bins).to(device)
     pos_weight = negatives / positives if balance_classes else 1.0
     criterion = nn.BCEWithLogitsLoss(
         pos_weight=torch.tensor(pos_weight, dtype=torch.float32, device=device)
@@ -216,6 +219,8 @@ def train_model(
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
+                    "model_class": model_class,
+                    "dataset_class": dataset_class,
                     "time_bins": time_bins,
                     "mean": mean,
                     "std": std,

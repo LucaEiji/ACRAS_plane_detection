@@ -3,6 +3,27 @@
 Scripts are thin runnable entry points. Run them from the repository root with
 `uv run`; reusable implementation belongs under `src/acras/`.
 
+## Train a model
+
+The model class is selected by `training.model_class` in `configs/train.yaml`:
+
+```bash
+uv run python scripts/train.py experiments=train_12_months \
+  training.model_class=acras.model.my_cnn.MyCNN
+```
+
+Use the import path of your PyTorch `nn.Module`. Its constructor must accept
+`time_bins`, its input is `(B, 801, time_bins)`, and it must return raw logits
+shaped `(B,)`. The dataset and training loop stay unchanged.
+
+Select a dataset implementation in the same way with
+`training.dataset_class=acras.data.my_dataset.MyDataset`. The default is
+`acras.data.lf_spectrogram_dataset.LfSpectrogramDataset`.
+Its constructor must accept `files`, `time_bins`, `mean`, and `std`; it must
+provide `fit_normalization()` returning `(mean, std)` and yield `(inputs, label)`
+tensors. Normalization is fitted on training files only. Daily Parquet files
+with a binary `label` column and day-based splits are still required.
+
 ## Download ACRAS data
 
 Download a full day for both default stations (ACRAS-1 and ACRAS-2):
