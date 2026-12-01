@@ -255,6 +255,9 @@ rsync -rt --ignore-existing "$REMOTE:$BASE/runs/$RUN_ID/" "outputs/scitas/$RUN_I
 
 ## SCITAS: three-day GPU experiment
 
+See the [SCITAS comparison of three and twelve training days](scitas-cnn-results.md)
+for validation results and Slurm runtimes for both models.
+
 The `three_day` profile selects the first, a middle, and the last day of the
 12-day training set: **2025-11-16**, **2026-04-16**, and **2026-10-16**. It
 reuses the exact **2026-03-23** and **2026-09-21** validation files. Both models
