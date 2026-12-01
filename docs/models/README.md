@@ -80,6 +80,9 @@ uv run --locked python scripts/train_cnn.py mode=single_day 'train_files=[data/p
 
 ## SCITAS GPU runbook
 
+See the [SCITAS multi-day results](scitas-cnn-results.md) for the validation
+comparison of CNN v1 and v2.
+
 Use one cluster for both models. Confirm the login hostname, Slurm account and
 GPU partition against the course instructions. `/work/cs-433` is the fileset
 path, not necessarily the Slurm account name. Both jobs request one GPU and
