@@ -19,6 +19,24 @@ The CNN–GRU classifier requires `time_bins=30`. Model choices live in
 model configuration is saved in `best.pt` as `model_config` so the architecture
 can be reconstructed before loading its weights.
 
+For a full 20-epoch training run on Kuma, submit from the repository root after
+installing the project into `.venv` on the cluster. The batch script requests
+one L40S GPU, 4 CPU cores, 16 GB RAM, and 30 minutes; it checks for CUDA before
+training. Replace the dataset path and date lists with your actual split:
+
+```bash
+sbatch scripts/train_kuma.sbatch \
+  dataset_dir=/work/cs-433/YOUR_WINDOWS_DIRECTORY \
+  'train_dates=[YYYY-MM-DD,YYYY-MM-DD]' \
+  'val_dates=[YYYY-MM-DD]' \
+  'test_dates=[YYYY-MM-DD]'
+```
+
+If your SCITAS user has multiple accounts, add `--account=YOUR_ACCOUNT` before
+the script path. The job log is `slurm-acras-cnn-gru-JOBID.out` in the submission
+directory; the checkpoint, history, metrics, and resolved config are written to
+the configured `output_dir`. The trainer does not resume an interrupted run.
+
 Each model must be a PyTorch `nn.Module`. Its constructor must accept
 `time_bins`, its input is `(B, time_bins, 801)`, and it must return raw logits
 shaped `(B,)`. The dataset and training loop stay unchanged.
