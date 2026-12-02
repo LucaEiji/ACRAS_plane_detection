@@ -1,4 +1,7 @@
-"""Train the LF CNN with day-based splits and training-only normalization."""
+"""Train the LF CNN on (batch, time, frequency) spectrograms.
+
+Use day-based splits and statistics fitted only on training data.
+"""
 
 import json
 import random

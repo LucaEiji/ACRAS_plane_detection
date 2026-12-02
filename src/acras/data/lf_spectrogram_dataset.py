@@ -11,7 +11,9 @@ from torch.utils.data import Dataset
 
 
 class LfSpectrogramDataset(Dataset):
-    """Return (LF, label) as float32 tensors of shape (801, T) and ().
+    """Return (LF, label) as float32 tensors of shape (T, 801) and ().
+
+    LF axis 0 is time (oldest to newest); axis 1 is frequency (low to high).
 
     Pass explicit files for each day-based split. Call fit_normalization() only
     on training data, then pass its mean and std to every split. Defaults leave
@@ -88,7 +90,7 @@ class LfSpectrogramDataset(Dataset):
             file_index, index - self.offsets[file_index]
         )
         spectrum = (spectrum - self.mean) / self.std
-        lf = torch.from_numpy(np.ascontiguousarray(spectrum.T))
+        lf = torch.from_numpy(np.ascontiguousarray(spectrum))
         return lf, torch.tensor(label, dtype=torch.float32)
 
     def fit_normalization(self) -> tuple[float, float]:

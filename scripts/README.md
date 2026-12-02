@@ -13,7 +13,7 @@ uv run python scripts/train.py experiments=train_12_months \
 ```
 
 Use the import path of your PyTorch `nn.Module`. Its constructor must accept
-`time_bins`, its input is `(B, 801, time_bins)`, and it must return raw logits
+`time_bins`, its input is `(B, time_bins, 801)`, and it must return raw logits
 shaped `(B,)`. The dataset and training loop stay unchanged.
 
 Select a dataset implementation in the same way with

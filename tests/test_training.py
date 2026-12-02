@@ -8,6 +8,8 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
+from acras.data.lf_spectrogram_dataset import LfSpectrogramDataset
+from acras.model.jet_detector import AirplaneCNN
 from acras.paths import PROJECT_ROOT
 from acras.training import classification_metrics, run_epoch, train_model
 
@@ -28,6 +30,21 @@ def daily_files(tmp_path):
         ).write_parquet(file)
         files.append(file)
     return files
+
+
+def test_dataset_and_classifier_use_time_before_frequency(daily_files):
+    dataset = LfSpectrogramDataset([daily_files[0]], time_bins=2)
+    lf, label = dataset[1]
+    assert lf.shape == (2, 801)
+    assert torch.all(lf == 2)
+    assert label.item() == 1
+
+    model = AirplaneCNN(time_bins=2).eval()
+    with torch.no_grad():
+        batched = lf.unsqueeze(0)
+        logits = model(batched)
+        assert logits.shape == (1,)
+        torch.testing.assert_close(logits, model(batched.unsqueeze(1)))
 
 
 def test_training_saves_checkpoint_and_metrics(daily_files, tmp_path):
