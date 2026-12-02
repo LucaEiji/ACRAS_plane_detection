@@ -20,7 +20,8 @@ model configuration is saved in `best.pt` as `model_config` so the architecture
 can be reconstructed before loading its weights.
 
 For a full 20-epoch training run on Kuma, submit from the repository root after
-installing the project into `.venv` on the cluster. The batch script requests
+loading `gcc python py-virtualenv` and installing the project into `.venv` on
+the cluster. The batch script loads those same modules and requests
 one L40S GPU, 4 CPU cores, 16 GB RAM, and 30 minutes; it checks for CUDA before
 training. Replace the dataset path and date lists with your actual split:
 

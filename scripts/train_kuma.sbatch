@@ -13,6 +13,8 @@ set -euo pipefail
 
 # Submit from the repository root. Slurm writes its log there as well.
 cd "$SLURM_SUBMIT_DIR"
+# Use the same SCITAS Python stack used to create the virtual environment.
+module load gcc python py-virtualenv
 if [ ! -x .venv/bin/python ]; then
     echo "Missing .venv/bin/python; install the project on Kuma first." >&2
     exit 1
