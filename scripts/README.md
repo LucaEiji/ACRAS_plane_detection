@@ -23,7 +23,20 @@ For a full 20-epoch training run on Kuma, submit from the repository root after
 loading `gcc python py-virtualenv` and installing the project into `.venv` on
 the cluster. The batch script loads those same modules and requests
 one L40S GPU, 4 CPU cores, 16 GB RAM, and 30 minutes; it checks for CUDA before
-training. Replace the dataset path and date lists with your actual split:
+training.
+
+Kuma's CUDA 12.6 driver needs a matching PyTorch wheel. After creating `.venv`,
+install the project and then select the CUDA 12.6 build explicitly:
+
+```bash
+.venv/bin/python -m pip install --no-cache-dir -e .
+.venv/bin/python -m pip install --no-cache-dir 'torch==2.14.1' \
+  --index-url https://download.pytorch.org/whl/cu126
+```
+
+The cross-platform `uv.lock` still resolves PyTorch 2.15.0; do not run
+`uv sync` on Kuma because that build requires a newer GPU driver. Replace the
+dataset path and date lists with your actual split:
 
 ```bash
 sbatch scripts/train_kuma.sbatch \

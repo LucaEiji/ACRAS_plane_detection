@@ -56,7 +56,7 @@ requires-dist = [
     { name = "pyproj", specifier = ">=3.7.2" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "scikit-learn", specifier = ">=1.5.0" },
-    { name = "torch", specifier = ">=2.15.0" },
+    { name = "torch", specifier = ">=2.14.1" },
     { name = "websockets", specifier = ">=17.4" },
 ]
 
