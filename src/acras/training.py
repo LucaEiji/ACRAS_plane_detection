@@ -10,7 +10,8 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import torch
-from hydra.utils import get_class
+from hydra.utils import get_class, instantiate
+from omegaconf import OmegaConf
 from sklearn.metrics import average_precision_score, confusion_matrix
 from torch import nn
 from torch.utils.data import DataLoader
@@ -121,6 +122,7 @@ def train_model(
     threshold=0.5,
     seed=42,
     device="auto",
+    model_config=None,
     model_class="acras.model.jet_detector.AirplaneCNN",
     dataset_class="acras.data.lf_spectrogram_dataset.LfSpectrogramDataset",
 ):
@@ -168,7 +170,14 @@ def train_model(
             generator=generator,
         )
 
-    model = get_class(model_class)(time_bins=time_bins).to(device)
+    # Keep model_class for direct callers and older checkpoint metadata.
+    resolved_model = (
+        OmegaConf.to_container(OmegaConf.create(model_config), resolve=True)
+        if model_config is not None
+        else {"_target_": model_class}
+    )
+    resolved_model = {**resolved_model, "time_bins": time_bins}
+    model = instantiate(resolved_model).to(device)
     pos_weight = negatives / positives if balance_classes else 1.0
     criterion = nn.BCEWithLogitsLoss(
         pos_weight=torch.tensor(pos_weight, dtype=torch.float32, device=device)
@@ -222,7 +231,8 @@ def train_model(
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
-                    "model_class": model_class,
+                    "model_config": resolved_model,
+                    "model_class": resolved_model["_target_"],
                     "dataset_class": dataset_class,
                     "time_bins": time_bins,
                     "mean": mean,

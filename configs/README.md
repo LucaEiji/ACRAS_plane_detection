@@ -3,6 +3,11 @@
 - `download_acras.yaml`: Selected dates, stations, and channels to download.
 - `prepare_aircraft_observations.yaml`: Aircraft observation preparation.
 - `window_dataset.yaml`: Window size, stride, features, and labeling settings.
+- `train.yaml`: Training settings with a selectable `model` config group.
+
+The model choices in `model/` are `airplane_cnn` (default) and `cnn_gru`.
+Use `model=cnn_gru` to select the CNN–GRU classifier. Both receive tensors
+shaped `(batch, time, frequency)` and return one logit per window.
 
 All three scripts use `dates=[YYYY-MM-DD,...]` or a date experiment preset. See
 [scripts/README.md](../scripts/README.md) for commands, overrides, and config previews.

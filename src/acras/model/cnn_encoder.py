@@ -31,7 +31,7 @@ class LFEncoder(nn.Module):
             nn.ReLU(),
             nn.MaxPool2d((1, 2)),  # 50 -> 25
         )
-        self.projection = nn.Linear(64 * 25, 128)
+        self.projection = nn.Linear(64 * 25, 128) # flattens the feature maps and ""frequency" and reduce it
 
     def forward(self, lf: torch.Tensor) -> torch.Tensor:
         if lf.ndim != 3 or lf.shape[1:] != (30, 801):

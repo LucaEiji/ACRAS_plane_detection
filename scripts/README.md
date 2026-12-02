@@ -5,14 +5,21 @@ Scripts are thin runnable entry points. Run them from the repository root with
 
 ## Train a model
 
-The model class is selected by `training.model_class` in `configs/train.yaml`:
+Choose a classifier through the Hydra `model` group. The default is
+`model=airplane_cnn`; to train the CNN–GRU classifier, use `model=cnn_gru`:
 
 ```bash
-uv run python scripts/train.py experiments=train_12_months \
-  training.model_class=acras.model.my_cnn.MyCNN
+uv run python scripts/train.py model=cnn_gru \
+  'train_dates=[2026-09-16]' 'val_dates=[2026-09-20]' \
+  'test_dates=[2026-10-03]'
 ```
 
-Use the import path of your PyTorch `nn.Module`. Its constructor must accept
+The CNN–GRU classifier requires `time_bins=30`. Model choices live in
+`configs/model/` and declare their Python class with `_target_`. The resolved
+model configuration is saved in `best.pt` as `model_config` so the architecture
+can be reconstructed before loading its weights.
+
+Each model must be a PyTorch `nn.Module`. Its constructor must accept
 `time_bins`, its input is `(B, time_bins, 801)`, and it must return raw logits
 shaped `(B,)`. The dataset and training loop stay unchanged.
 
