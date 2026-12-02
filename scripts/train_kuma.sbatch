@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=acras-cnn-gru
+#SBATCH --job-name=acras-train
 #SBATCH --partition=l40s
 #SBATCH --gres=gpu:1
 #SBATCH --nodes=1
@@ -24,7 +24,8 @@ export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 export PYTHONUNBUFFERED=1
 
 # The caller supplies dataset_dir and disjoint train/val/test date overrides.
+# Select a model with model=<name>; Hydra defaults to airplane_cnn.
 # CUDA must be visible on the allocated GPU node; fail before writing results.
 srun .venv/bin/python -c 'import torch; assert torch.cuda.is_available(), "CUDA is unavailable"'
 srun .venv/bin/python scripts/train.py \
-    model=cnn_gru training.device=cuda training.epochs=20 "$@"
+    training.device=cuda "$@"

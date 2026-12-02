@@ -19,7 +19,7 @@ The CNN–GRU classifier requires `time_bins=30`. Model choices live in
 model configuration is saved in `best.pt` as `model_config` so the architecture
 can be reconstructed before loading its weights.
 
-For a full 20-epoch training run on Kuma, submit from the repository root after
+For a training run on Kuma, submit from the repository root after
 loading `gcc python py-virtualenv` and installing the project into `.venv` on
 the cluster. The batch script loads those same modules and requests
 one L40S GPU, 4 CPU cores, 16 GB RAM, and 30 minutes; it checks for CUDA before
@@ -36,7 +36,8 @@ install the project and then select the CUDA 12.6 build explicitly:
 
 The cross-platform `uv.lock` still resolves PyTorch 2.15.0; do not run
 `uv sync` on Kuma because that build requires a newer GPU driver. Replace the
-dataset path and date lists with your actual split:
+dataset path and date lists with your actual split. The script uses Hydra's
+default `airplane_cnn` model and 20 epochs unless you override them:
 
 ```bash
 sbatch scripts/train_kuma.sbatch \
@@ -47,9 +48,13 @@ sbatch scripts/train_kuma.sbatch \
 ```
 
 If your SCITAS user has multiple accounts, add `--account=YOUR_ACCOUNT` before
-the script path. The job log is `slurm-acras-cnn-gru-JOBID.out` in the submission
-directory; the checkpoint, history, metrics, and resolved config are written to
-the configured `output_dir`. The trainer does not resume an interrupted run.
+the script path. To train the CNN–GRU model, add `model=cnn_gru` to the `sbatch`
+command. For example, place `model=cnn_gru` after the date overrides in the
+command above. Any other model in `configs/model/` can be selected the same way.
+Use `training.epochs=N` to change the number of epochs. The job log is
+`slurm-acras-train-JOBID.out` in the submission directory; the checkpoint,
+history, metrics, and resolved config are written to the configured `output_dir`.
+The trainer does not resume an interrupted run.
 
 Each model must be a PyTorch `nn.Module`. Its constructor must accept
 `time_bins`, its input is `(B, time_bins, 801)`, and it must return raw logits

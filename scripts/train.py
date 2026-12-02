@@ -1,4 +1,4 @@
-"""Train the LF CNN using Hydra configuration."""
+"""Train the selected model using Hydra configuration."""
 
 import hydra
 from omegaconf import DictConfig, OmegaConf
