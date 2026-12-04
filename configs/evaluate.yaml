@@ -1,0 +1,27 @@
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+checkpoint: ???
+eval_days: ???
+output_dir: outputs/evaluation/${now:%Y-%m-%d_%H-%M-%S}
+save_plots: true
+
+raw_dir: data/raw
+raw_suffix: ""  # For example: _flights_sonic
+aircraft_dir: data/interim/aircraft_observations
+engines_to_track: [J]
+device: auto  # CUDA, then Apple MPS, otherwise CPU.
+batch_size: 32
+threshold: 0.5
+radius_m: 5000
+false_positive_radius_m: null  # null uses radius_m.
+gap_seconds: [0, 1, 2]
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false
