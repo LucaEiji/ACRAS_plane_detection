@@ -24,6 +24,37 @@ provide `fit_normalization()` returning `(mean, std)` and yield `(inputs, label)
 tensors. Normalization is fitted on training files only. Daily Parquet files
 with a binary `label` column and day-based splits are still required.
 
+## Evaluate a model
+
+Evaluate a checkpoint on days with raw SONIC data and prepared aircraft CSVs:
+
+```bash
+uv run python scripts/evaluate.py \
+  checkpoint=outputs/training/<run>/best.pt \
+  'eval_days=[2026-03-23]'
+```
+
+Settings are in `configs/evaluate.yaml` and can be overridden with `key=value`:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `checkpoint` | Required | Trained model checkpoint; supplies model and normalization |
+| `eval_days` | Required | Days to evaluate, as `[YYYY-MM-DD,...]` |
+| `raw_dir`, `raw_suffix` | `data/raw`, `""` | Raw day directory and optional suffix |
+| `aircraft_dir` | `data/interim/aircraft_observations` | Prepared daily aircraft CSVs |
+| `engines_to_track` | `[J]` | Engine types considered positive |
+| `device`, `batch_size` | `auto`, `32` | Inference device and batch size |
+| `threshold` | `0.5` | Score threshold for a detection |
+| `radius_m` | `5000` | Distance threshold for tracked aircraft |
+| `false_positive_radius_m` | `null` | Optional exclusion radius; `null` uses `radius_m` |
+| `gap_seconds` | `[0,1,2]` | Causal score tolerances in seconds |
+| `save_plots` | `true` | Save evaluation plots |
+| `output_dir` | `outputs/evaluation/<timestamp>` | Directory for results and configuration |
+
+The script saves `results.json`, the resolved `config.yaml` and, when enabled,
+figures. Select the threshold and tolerances on validation days before evaluating
+held-out test days.
+
 ## Download ACRAS data
 
 Download a full day for both default stations (ACRAS-1 and ACRAS-2):
