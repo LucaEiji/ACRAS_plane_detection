@@ -24,17 +24,17 @@ provide `fit_normalization()` returning `(mean, std)` and yield `(inputs, label)
 tensors. Normalization is fitted on training files only. Daily Parquet files
 with a binary `label` column and day-based splits are still required.
 
-## Evaluate a model
+## Replay evaluation
 
 Evaluate a checkpoint on days with raw SONIC data and prepared aircraft CSVs:
 
 ```bash
-uv run python scripts/evaluate.py \
+uv run python scripts/evaluate_replay.py \
   checkpoint=outputs/training/<run>/best.pt \
   'eval_days=[2026-03-23]'
 ```
 
-Settings are in `configs/evaluate.yaml` and can be overridden with `key=value`:
+Settings are in `configs/evaluate_replay.yaml` and can be overridden with `key=value`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ Settings are in `configs/evaluate.yaml` and can be overridden with `key=value`:
 | `false_positive_radius_m` | `null` | Optional exclusion radius; `null` uses `radius_m` |
 | `gap_seconds` | `[0,1,2]` | Causal score tolerances in seconds |
 | `save_plots` | `true` | Save evaluation plots |
-| `output_dir` | `outputs/evaluation/<timestamp>` | Directory for results and configuration |
+| `output_dir` | `outputs/replay_evaluation/<timestamp>` | Directory for results and configuration |
 
 The script saves `results.json`, the resolved `config.yaml` and, when enabled,
 figures. Select the threshold and tolerances on validation days before evaluating

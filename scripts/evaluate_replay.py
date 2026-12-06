@@ -1,4 +1,4 @@
-"""Evaluate a trained LF model using Hydra configuration."""
+"""Replay evaluation days for a trained LF model using Hydra configuration."""
 
 import json
 from pathlib import Path
@@ -9,8 +9,8 @@ import torch
 from hydra.utils import get_class
 from omegaconf import DictConfig, OmegaConf
 
-from acras.model.evaluation import evaluate
-from acras.model.evaluation_plots import (
+from acras.model.replay_evaluation import evaluate
+from acras.model.replay_plots import (
     plot_confusion_matrices,
     plot_distance_errors,
     plot_engine_type_errors,
@@ -31,7 +31,7 @@ def save_results(result: dict[str, Any], path: Path) -> None:
     )
 
 
-@hydra.main(version_base=None, config_path="../configs", config_name="evaluate")
+@hydra.main(version_base=None, config_path="../configs", config_name="evaluate_replay")
 def main(cfg: DictConfig) -> None:
     device = cfg.device
     if device == "auto":

@@ -1,4 +1,4 @@
-"""Plot confusion matrices and flyby coverage from evaluation results."""
+"""Plot confusion matrices and flyby coverage from replay evaluation."""
 
 from pathlib import Path
 

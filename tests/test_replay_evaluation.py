@@ -1,4 +1,4 @@
-"""Small synthetic tests for the evaluation logic."""
+"""Small synthetic tests for replay evaluation."""
 
 from bisect import bisect_right
 from collections import Counter
@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 import torch
 
-from acras.model import evaluation
+from acras.model import replay_evaluation as evaluation
 
 
 def test_interpolate_aircraft_and_label():

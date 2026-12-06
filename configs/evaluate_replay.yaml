@@ -1,3 +1,4 @@
+# Configuration for continuous replay evaluation.
 defaults:
   - _self_
   - override hydra/job_logging: disabled
@@ -5,7 +6,7 @@ defaults:
 
 checkpoint: ???
 eval_days: ???
-output_dir: outputs/evaluation/${now:%Y-%m-%d_%H-%M-%S}
+output_dir: outputs/replay_evaluation/${now:%Y-%m-%d_%H-%M-%S}
 save_plots: true
 
 raw_dir: data/raw

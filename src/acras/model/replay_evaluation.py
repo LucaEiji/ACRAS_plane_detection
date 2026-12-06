@@ -1,3 +1,5 @@
+"""Replay recorded days and evaluate model predictions."""
+
 from bisect import bisect_right
 from collections import Counter, deque
 from collections.abc import Iterable, Iterator, Sequence
