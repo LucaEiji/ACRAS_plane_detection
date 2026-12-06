@@ -1,5 +1,6 @@
 """Small synthetic tests for the evaluation logic."""
 
+from bisect import bisect_right
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
@@ -104,3 +105,51 @@ def test_evaluate_labels_the_six_seconds_before_window_end(monkeypatch):
     assert result["metrics"]["tp"] == 1
     assert result["metrics"]["fp"] == 1
     assert result["flybys"][0]["start"] == start + timedelta(seconds=31)
+    histogram = result["distance_histograms"]["by_tolerance"][0]
+    assert sum(histogram["counts"]["tp"]) == 1
+    assert histogram["unavailable"]["fp"] == 1
+
+
+def test_distance_bins_count_errors_and_exclude_boundary(monkeypatch):
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    seconds = [29, 39, 49, 59, 69, 79]
+    sonic = pl.DataFrame({
+        "station_id": [1] * len(seconds),
+        "time": [start + timedelta(seconds=i) for i in seconds],
+        "lf_spectrogram": [
+            [score] * 801 for score in (2.0, -2.0, 2.0, -2.0, 2.0, 2.0)
+        ],
+    })
+    monkeypatch.setattr(evaluation, "load_raw_sonic_observations", lambda *args: sonic)
+    monkeypatch.setattr(evaluation, "load_aircraft_observations", lambda *args: None)
+    distances = {29: 1000, 39: 2000, 49: 7000, 59: 8000, 79: 5300}
+
+    def get_label(_observations, time, _station, **kwargs):
+        distance = distances.get(int((time - start).total_seconds()))
+        aircraft = (
+            [{"icao24": "jet", "engine_type": "J", "distance_m": distance}]
+            if distance is not None else []
+        )
+        return {
+            evaluation.TRACKED: distance is not None and distance <= 5000,
+            evaluation.OTHER: False,
+        }, aircraft
+
+    monkeypatch.setattr(evaluation, "get_label", get_label)
+
+    class Model(torch.nn.Module):
+        def forward(self, windows):
+            return windows[:, 0, 0]
+
+    result = evaluation.evaluate(
+        Model(), ["2026-01-01"], "cpu", ["J"], mean=0, std=1,
+        window_seconds=1, gap_seconds=(0, 2), false_positive_radius_m=5500,
+    )
+    distance_data = result["distance_histograms"]
+    histogram = distance_data["by_tolerance"][0]
+    for outcome, distance in (("tp", 1000), ("fn", 2000), ("fp", 7000), ("tn", 8000)):
+        index = bisect_right(distance_data["bin_edges_m"], distance) - 1
+        assert histogram["counts"][outcome][index] == 1
+    assert histogram["unavailable"]["fp"] == 1
+    assert result["excluded_boundary_seconds"] == 1
+    assert set(distance_data["by_tolerance"]) == {0, 2}

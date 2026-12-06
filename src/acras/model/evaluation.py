@@ -1,7 +1,9 @@
+from bisect import bisect_right
 from collections import Counter, deque
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from functools import lru_cache, partial
+from math import isfinite
 from pathlib import Path
 from typing import Any, cast
 
@@ -165,6 +167,8 @@ def evaluate(
     separately for each station.
     Engine-type counts record FP and TN seconds with each distinct nearby
     non-tracked engine type, overall and per station for each tolerance.
+    Distance histograms count confusion outcomes by the closest known tracked
+    aircraft in the six-second interval, with unavailable distances separate.
     """
     days = sorted(str(day) for day in eval_days)
     gaps = tuple(dict.fromkeys(gap_seconds))
@@ -185,6 +189,18 @@ def evaluate(
 
     # Gap 0 always gives us the raw metrics.
     counts = {gap: Counter() for gap in (0, *gaps)}
+    distance_edges = sorted({
+        0, 1000, 2000, 3000, 4000, 5000, 5500, 6000, 8000,
+        10000, 15000, 20000, 50000, 100000, radius_m, false_positive_radius_m,
+    })
+    outcomes = ("tp", "fp", "tn", "fn")
+    distance_counts = {
+        gap: {
+            "counts": {outcome: [0] * len(distance_edges) for outcome in outcomes},
+            "unavailable": dict.fromkeys(outcomes, 0),
+        }
+        for gap in counts
+    }
     engine_counts = {gap: {"fp": Counter(), "tn": Counter()} for gap in counts}
     station_counts = {}
     station_engine_counts = {}
@@ -242,6 +258,13 @@ def evaluate(
                 OTHER: any(flags[OTHER] for flags, _ in interval),
             }
             interval_aircraft = [plane for _, planes in interval for plane in planes]
+            closest_distance = min(
+                (plane["distance_m"] for plane in interval_aircraft
+                 if plane["engine_type"] in tracked_engines
+                 and plane["distance_m"] is not None
+                 and isfinite(plane["distance_m"]) and plane["distance_m"] >= 0),
+                default=None,
+            )
             # Flyby intervals continue to use positions at the window end.
             _, aircraft = reference(time, station)
             tracked_ids = {
@@ -268,6 +291,15 @@ def evaluate(
             for gap in counts:
                 detected[gap] = max(scores[-(gap + 1):]) >= threshold
                 if not boundary:
+                    outcome = (
+                        ("tp" if detected[gap] else "fn") if label[TRACKED]
+                        else ("fp" if detected[gap] else "tn")
+                    )
+                    if closest_distance is None:
+                        distance_counts[gap]["unavailable"][outcome] += 1
+                    else:
+                        index = bisect_right(distance_edges, closest_distance) - 1
+                        distance_counts[gap]["counts"][outcome][index] += 1
                     counts[gap][label[TRACKED], detected[gap], label[OTHER]] += 1
                     station_counts[station][gap][
                         label[TRACKED], detected[gap], label[OTHER]
@@ -315,6 +347,12 @@ def evaluate(
         "metrics": _summarize(counts[0]),
         "tolerance_metrics": {gap: _summarize(counts[gap]) for gap in gaps},
         "engine_type_counts": engine_counts,
+        "distance_histograms": {
+            "bin_edges_m": distance_edges,
+            "radius_m": radius_m,
+            "false_positive_radius_m": false_positive_radius_m,
+            "by_tolerance": distance_counts,
+        },
         "per_station": {
             station: {
                 "total_windows": station_windows[station],

@@ -12,6 +12,7 @@ from omegaconf import DictConfig, OmegaConf
 from acras.model.evaluation import evaluate
 from acras.model.evaluation_plots import (
     plot_confusion_matrices,
+    plot_distance_errors,
     plot_engine_type_errors,
     plot_flyby_histograms,
 )
@@ -76,6 +77,7 @@ def main(cfg: DictConfig) -> None:
         plot_confusion_matrices(result, figures_dir / "confusion_matrices.png")
         plot_flyby_histograms(result, figures_dir / "flyby_histograms.png")
         plot_engine_type_errors(result, figures_dir / "engine_type_errors.png")
+        plot_distance_errors(result, figures_dir / "distance_errors.png")
 
     print(f"Evaluated {result['total_windows']} windows | Results: {output_dir}")
 

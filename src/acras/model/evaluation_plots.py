@@ -122,7 +122,10 @@ def plot_flyby_histograms(results: dict, output_path: str | Path) -> None:
             ]
             ax.bar_label(bars, labels=labels, padding=3, fontsize=9)
         else:
-            message = "No partially detected flybys" if len(coverage) else "No flybys observed"
+            message = (
+                "No partially detected flybys"
+                if len(coverage) else "No flybys observed"
+            )
             ax.text(
                 0.5, 0.5, message, transform=ax.transAxes,
                 ha="center", va="center", color="#687481",
@@ -198,5 +201,69 @@ def plot_engine_type_errors(results: dict, output_path: str | Path) -> None:
             ax.text(0.5, 0.5, "No engine observations", transform=ax.transAxes,
                     ha="center", va="center")
 
+    fig.savefig(output_path, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_distance_errors(
+    results: dict, output_path: str | Path, tolerance_seconds: int = 0
+) -> None:
+    """Plot FP/FN counts and error rates by closest tracked-aircraft distance."""
+    data = results["distance_histograms"]
+    by_gap = data["by_tolerance"]
+    histogram = (
+        by_gap[tolerance_seconds] if tolerance_seconds in by_gap
+        else by_gap[str(tolerance_seconds)]
+    )
+    edges = data["bin_edges_m"]
+    labels = [
+        f"{left / 1000:g}–{right / 1000:g}"
+        for left, right in zip(edges, edges[1:])
+    ] + [f"≥{edges[-1] / 1000:g}"]
+    x = np.arange(len(labels))
+    counts = histogram["counts"]
+    fig, axes = plt.subplots(
+        2, 2, figsize=(15, 9), sharex=True, constrained_layout=True
+    )
+    fig.suptitle(
+        f"Errors by closest tracked-aircraft distance · tolerance {tolerance_seconds}s"
+    )
+    for row, (error, correct, title) in enumerate([
+        ("fn", "tp", "False negatives"), ("fp", "tn", "False positives")
+    ]):
+        errors = np.asarray(counts[error])
+        totals = errors + np.asarray(counts[correct])
+        rates = np.divide(
+            errors, totals, out=np.full(len(edges), np.nan), where=totals > 0
+        )
+        axes[row, 0].bar(x, errors, color="#C46A3B")
+        axes[row, 0].set_title(
+            f"{title}: count (distance unavailable: {histogram['unavailable'][error]})"
+        )
+        axes[row, 0].set_ylabel("Station-windows")
+        bars = axes[row, 1].bar(x, rates, color="#397BA6")
+        axes[row, 1].bar_label(
+            bars, labels=[f"n={n}" if n else "" for n in totals], fontsize=7,
+            rotation=90, padding=2,
+        )
+        axes[row, 1].set_title(f"{title}: error rate")
+        axes[row, 1].yaxis.set_major_formatter(PercentFormatter(xmax=1))
+        axes[row, 1].set_ylim(0, 1.2)
+        axes[row, 1].set_ylabel("Errors / eligible windows")
+        for ax in axes[row]:
+            ax.set_xticks(x, labels=labels, rotation=60, ha="right")
+            ax.grid(axis="y", alpha=0.2)
+            ax.set_axisbelow(True)
+            for radius, color in [
+                (data["radius_m"], "#C46A3B"),
+                (data["false_positive_radius_m"], "#397BA6"),
+            ]:
+                ax.axvline(edges.index(radius) - 0.5, color=color, linestyle="--")
+    for ax in axes[-1]:
+        ax.set_xlabel("Closest tracked-aircraft distance (km)")
+    fig.text(
+        0.5, 0.005, "Dashed lines: detection radius (orange), exclusion radius (blue)",
+        ha="center", fontsize=9,
+    )
     fig.savefig(output_path, dpi=200, bbox_inches="tight")
     plt.close(fig)
