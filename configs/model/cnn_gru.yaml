@@ -1,1 +1,3 @@
 _target_: acras.model.cnn_gru.AirplaneCNNGRU
+encoder_time_kernels: [3, 3, 3]
+gru_num_layers: 1

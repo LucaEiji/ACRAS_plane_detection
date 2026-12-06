@@ -21,7 +21,8 @@ def main(cfg: DictConfig) -> None:
         train_files, val_files, test_files, output_dir,
         model_config=cfg.model, **cfg.training
     )
-    print(f"Test F1: {metrics['f1']:.3f} | Results: {output_dir}")
+    split = "Test" if cfg.training.evaluate_test else "Validation"
+    print(f"{split} F1: {metrics['f1']:.3f} | Results: {output_dir}")
 
 
 if __name__ == "__main__":

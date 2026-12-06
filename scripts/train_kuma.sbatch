@@ -23,9 +23,9 @@ fi
 export OMP_NUM_THREADS="$SLURM_CPUS_PER_TASK"
 export PYTHONUNBUFFERED=1
 
-# The caller supplies dataset_dir and disjoint train/val/test date overrides.
+# The caller supplies dataset_dir and disjoint date overrides.
 # Select a model with model=<name>; Hydra defaults to airplane_cnn.
 # CUDA must be visible on the allocated GPU node; fail before writing results.
 srun .venv/bin/python -c 'import torch; assert torch.cuda.is_available(), "CUDA is unavailable"'
 srun .venv/bin/python scripts/train.py \
-    training.device=cuda "$@"
+    training.device=cuda "output_dir=outputs/training/kuma-${SLURM_JOB_ID}" "$@"

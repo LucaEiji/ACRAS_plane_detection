@@ -23,3 +23,20 @@ def test_cnn_gru_requires_30_time_steps():
         AirplaneCNNGRU(time_bins=29)
     with pytest.raises(ValueError, match=r"\(B, 30, 801\)"):
         AirplaneCNNGRU()(torch.zeros(1, 29, 801))
+
+
+@pytest.mark.parametrize("kernels", [(3, 3, 3), (5, 3, 3), (5, 5, 5)])
+@pytest.mark.parametrize("layers", [1, 2])
+def test_cnn_gru_configurations_backpropagate(kernels, layers):
+    model = AirplaneCNNGRU(encoder_time_kernels=kernels, gru_num_layers=layers)
+    output = model(torch.zeros(1, 30, 801))
+    assert output.shape == (1,)
+    output.sum().backward()
+    assert model.gru.weight_ih_l0.grad is not None
+    if layers == 2:
+        assert model.gru.weight_ih_l1.grad is not None
+
+
+def test_cnn_gru_rejects_invalid_layer_count():
+    with pytest.raises(ValueError, match="gru_num_layers"):
+        AirplaneCNNGRU(gru_num_layers=0)

@@ -4,10 +4,15 @@
 - `prepare_aircraft_observations.yaml`: Aircraft observation preparation.
 - `window_dataset.yaml`: Window size, stride, features, and labeling settings.
 - `train.yaml`: Training settings with a selectable `model` config group.
+- `evaluate.yaml`: Final held-out evaluation of a selected checkpoint.
 
 The model choices in `model/` are `airplane_cnn` (default) and `cnn_gru`.
 Use `model=cnn_gru` to select the CNN–GRU classifier. Both receive tensors
 shaped `(batch, time, frequency)` and return one logit per window.
+`cnn_gru` also accepts `model.encoder_time_kernels` and
+`model.gru_num_layers` overrides. For configuration comparisons, set
+`training.evaluate_test=false`; the best checkpoint's validation scores are
+saved without evaluating test dates. See [scripts/README.md](../scripts/README.md).
 
 All three scripts use `dates=[YYYY-MM-DD,...]` or a date experiment preset. See
 [scripts/README.md](../scripts/README.md) for commands, overrides, and config previews.

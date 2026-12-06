@@ -17,7 +17,13 @@ uv run python scripts/train.py model=cnn_gru \
 The CNN–GRU classifier requires `time_bins=30`. Model choices live in
 `configs/model/` and declare their Python class with `_target_`. The resolved
 model configuration is saved in `best.pt` as `model_config` so the architecture
-can be reconstructed before loading its weights.
+can be reconstructed before loading its weights. The CNN–GRU configuration
+accepts `model.encoder_time_kernels=[3,3,3]`, `[5,3,3]`, or `[5,5,5]` to
+change time kernel sizes in its three encoder blocks; frequency kernels remain
+`[7,5,3]`. Use `model.gru_num_layers=1` or `2` for GRU depth. The defaults
+reproduce the original model. Learning rate and positive-class weighting are
+already controlled by `training.learning_rate` and
+`training.balance_classes`.
 
 For a training run on Kuma, submit from the repository root after
 loading `gcc python py-virtualenv` and installing the project into `.venv` on
@@ -36,25 +42,45 @@ install the project and then select the CUDA 12.6 build explicitly:
 
 The cross-platform `uv.lock` still resolves PyTorch 2.15.0; do not run
 `uv sync` on Kuma because that build requires a newer GPU driver. Replace the
-dataset path and date lists with your actual split. The script uses Hydra's
-default `airplane_cnn` model and 20 epochs unless you override them:
+dataset path and date lists with your actual split. For configuration
+comparisons, use validation-only mode; the job ID makes each output directory
+unique:
 
 ```bash
 sbatch scripts/train_kuma.sbatch \
-  dataset_dir=/work/cs-433/YOUR_WINDOWS_DIRECTORY \
+  model=cnn_gru 'model.encoder_time_kernels=[5,5,5]' \
+  model.gru_num_layers=2 training.learning_rate=0.0003 \
+  training.balance_classes=false training.evaluate_test=false \
+  dataset_dir=data/processed/scitas_windows/30s_stride30s_J_5000m_label6s_complete \
   'train_dates=[YYYY-MM-DD,YYYY-MM-DD]' \
-  'val_dates=[YYYY-MM-DD]' \
-  'test_dates=[YYYY-MM-DD]'
+  'val_dates=[YYYY-MM-DD]'
 ```
 
 If your SCITAS user has multiple accounts, add `--account=YOUR_ACCOUNT` before
-the script path. To train the CNN–GRU model, add `model=cnn_gru` to the `sbatch`
-command. For example, place `model=cnn_gru` after the date overrides in the
-command above. Any other model in `configs/model/` can be selected the same way.
-Use `training.epochs=N` to change the number of epochs. The job log is
-`slurm-acras-train-JOBID.out` in the submission directory; the checkpoint,
-history, metrics, and resolved config are written to the configured `output_dir`.
-The trainer does not resume an interrupted run.
+the script path. Other settings can be overridden independently; use
+`training.epochs=N` to change the number of epochs. The job log is
+`slurm-acras-train-JOBID.out` in the submission directory. A validation-only
+run writes `best.pt`, `history.csv`, `validation_metrics.json`,
+`validation_predictions.parquet` (with day, row, station, label and score), and
+`config.yaml` under `outputs/training/kuma-JOBID/`. Use the saved predictions
+to compare decision thresholds without rerunning inference. The trainer does
+not resume an interrupted run.
+
+After selecting a checkpoint and threshold using validation data, evaluate on
+held-out dates in a separate Kuma job:
+
+```bash
+sbatch scripts/evaluate_kuma.sbatch \
+  checkpoint=outputs/training/kuma-JOBID/best.pt \
+  'test_dates=[YYYY-MM-DD]' threshold=0.74
+```
+
+Omit `threshold` to use the checkpoint's saved threshold. Evaluation reads the
+dataset directory from the training run's `config.yaml`, refuses dates used for
+training or validation, and writes its resolved config and
+test metrics under `outputs/evaluation/kuma-JOBID/`. A regular full train/test
+run remains available with `training.evaluate_test=true` and `test_dates` set;
+it also saves the best checkpoint's validation predictions.
 
 Each model must be a PyTorch `nn.Module`. Its constructor must accept
 `time_bins`, its input is `(B, time_bins, 801)`, and it must return raw logits

@@ -1,0 +1,18 @@
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+checkpoint: ???
+test_dates: ???
+output_dir: outputs/evaluation/${now:%Y-%m-%d_%H-%M-%S}
+threshold: null  # Use the threshold saved in the checkpoint.
+batch_size: 32
+device: auto
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false
