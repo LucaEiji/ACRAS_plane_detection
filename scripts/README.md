@@ -96,6 +96,32 @@ with a binary `label` column and day-based splits are still required.
 
 ## Download ACRAS data
 
+### Add first-of-month training days
+
+The `train_first_of_month` preset selects November 2025 through October 2026,
+without changing the existing validation or test dates. Run these from the
+repository root on the machine with the raw data and your ACRAS API key:
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/download_acras_days.py \
+  experiments=train_first_of_month output_dir=data/raw/train
+
+PYTHONPATH=src .venv/bin/python scripts/prepare_aircraft_observations.py \
+  experiments=train_first_of_month raw_dir=data/raw/train \
+  output_dir=data/interim/scitas_aircraft
+
+PYTHONPATH=src .venv/bin/python scripts/create_window_dataset.py \
+  experiments=train_first_of_month raw_dir=data/raw/train \
+  aircraft_dir=data/interim/scitas_aircraft \
+  output_dir=data/processed/scitas_windows
+```
+
+The downloader prompts for the API key and resumes completed ten-minute chunks.
+Wait for every selected day to finish before preprocessing it. The new Parquet
+files are written into the existing
+`30s_stride30s_J_5000m_label6s_complete` dataset variant. Add the 12 dates to
+`train_dates` on a new training run; leave `val_dates` and `test_dates` separate.
+
 Download a full day for both default stations (ACRAS-1 and ACRAS-2):
 
 ```bash

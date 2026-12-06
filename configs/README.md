@@ -20,8 +20,11 @@ All three scripts use `dates=[YYYY-MM-DD,...]` or a date experiment preset. See
 ## Experiments
 
 Presets in `experiments/` override the main config. `download_12_months.yaml`
-selects one day per month from December 2025 to November 2026, mixing weekdays
-and weekends. Confirm API replay availability before downloading.
+selects the 16th of each month from November 2025 to October 2026, mixing
+weekdays and weekends. Confirm API replay availability before downloading.
+`train_first_of_month.yaml` selects the first day of each month from November
+2025 through October 2026 for additional training data. It can be used with
+the downloader and both preprocessing scripts.
 
 ```bash
 uv run python scripts/download_acras_days.py experiments=download_12_months
