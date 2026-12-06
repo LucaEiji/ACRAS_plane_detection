@@ -1,7 +1,7 @@
 """Small CNN for LF spectrogram windows.
 
-Input: LF (batch, 801, 30), frequency before time.
-A singleton channel dimension, e.g. (batch, 1, 801, 30), is also accepted.
+Input: LF (batch, 30, 801), time before frequency.
+A singleton channel dimension, e.g. (batch, 1, 30, 801), is also accepted.
 Bins must be ordered from low to high frequency and oldest to newest time.
 Pass floating-point inputs, normalized using statistics fitted on training data.
 Returns one logit per window. Use BCEWithLogitsLoss for training and sigmoid
@@ -54,13 +54,12 @@ class AirplaneCNN(nn.Module):
         # Accept batches with or without an explicit singleton channel.
         if lf.ndim == 3:
             lf = lf.unsqueeze(1)
-        if lf.ndim != 4 or lf.shape[1:] != (1, 801, self.time_bins):
+        if lf.ndim != 4 or lf.shape[1:] != (1, self.time_bins, 801):
             raise ValueError(
-                f"LF must have shape (B, 801, {self.time_bins}) "
-                f"or (B, 1, 801, {self.time_bins})."
+                f"LF must have shape (B, {self.time_bins}, 801) "
+                f"or (B, 1, {self.time_bins}, 801)."
             )
 
-        x = lf.transpose(2, 3)  # (B, 1, T, 801): layout for make_features.
-        x = self.features(x)  # (B, 64, T, 200)
+        x = self.features(lf)  # (B, 64, T, 200); input is (B, 1, T, 801).
         x = x.mean(dim=-1)  # (B, 64, T): average frequency only.
         return self.classifier(x).squeeze(-1)  # (B,): one logit per window.

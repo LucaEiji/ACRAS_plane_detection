@@ -14,13 +14,15 @@ dependencies = [
     "pyproj>=3.7.2",
     "pyyaml>=6.0.0",
     "scikit-learn>=1.5.0",
-    "torch>=2.15.0",
+    "torch>=2.14.1",
     "websockets>=17.4",
 ]
 
 [dependency-groups]
 dev = [
+    "ipyevents>=2.0.4",
     "ipykernel>=7.4.0",
+    "ipywidgets>=8.1.9",
     "matplotlib>=3.11.2",
     "nbformat>=5.11.1",
     "pre-commit>=4.0.0",
@@ -28,6 +30,7 @@ dev = [
     "pytest>=8.0.0",
     "ruff>=0.9.0",
     "seaborn>=0.13.2",
+    "tqdm>=4.70.1",
 ]
 
 [tool.pytest.ini_options]

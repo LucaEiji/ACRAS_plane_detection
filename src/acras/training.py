@@ -1,4 +1,7 @@
-"""Train the LF CNN with day-based splits and training-only normalization."""
+"""Train LF classifiers on (batch, time, frequency) spectrograms.
+
+Use day-based splits and statistics fitted only on training data.
+"""
 
 import json
 import random
@@ -7,11 +10,13 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import torch
-from hydra.utils import get_class
+from hydra.utils import get_class, instantiate
+from omegaconf import OmegaConf
 from sklearn.metrics import average_precision_score, confusion_matrix
 from torch import nn
 from torch.utils.data import DataLoader
 
+from acras.checkpoints import load_checkpoint
 from acras.data.lf_spectrogram_dataset import LfSpectrogramDataset
 
 
@@ -74,7 +79,10 @@ def classification_metrics(targets, probabilities, threshold=0.5):
     }
 
 
-def run_epoch(model, loader, criterion, device, optimizer=None, threshold=0.5):
+def run_epoch(
+    model, loader, criterion, device, optimizer=None, threshold=0.5,
+    return_predictions=False,
+):
     """Train when an optimizer is supplied; otherwise evaluate without gradients."""
     model.train(optimizer is not None)
     total_loss, targets, probabilities = 0.0, [], []
@@ -96,11 +104,14 @@ def run_epoch(model, loader, criterion, device, optimizer=None, threshold=0.5):
     if not targets:
         raise ValueError("Cannot run an epoch on an empty split")
 
-    return {
+    metrics = {
         "loss": total_loss / len(targets),
         "count": len(targets),
         **classification_metrics(targets, probabilities, threshold),
     }
+    if return_predictions:
+        return metrics, targets, probabilities
+    return metrics
 
 
 def train_model(
@@ -118,21 +129,24 @@ def train_model(
     threshold=0.5,
     seed=42,
     device="auto",
+    model_config=None,
     model_class="acras.model.jet_detector.AirplaneCNN",
     dataset_class="acras.data.lf_spectrogram_dataset.LfSpectrogramDataset",
+    evaluate_test=True,
 ):
-    """Train, restore the best validation checkpoint, then test once."""
+    """Train, restore the best validation checkpoint, and optionally test once."""
     if batch_size <= 0 or epochs <= 0 or learning_rate <= 0 or weight_decay < 0:
         raise ValueError(
             "Use positive batch_size, epochs, learning_rate; weight_decay >= 0"
         )
     if not 0 < threshold < 1:
         raise ValueError("threshold must be between 0 and 1")
-    splits = [
+    supplied_splits = [
         [Path(file).resolve() for file in files]
         for files in (train_files, val_files, test_files)
     ]
-    train_files, val_files, test_files = splits
+    train_files, val_files, test_files = supplied_splits
+    splits = supplied_splits if evaluate_test else supplied_splits[:2]
     output_dir = Path(output_dir)
 
     dataset_cls = get_class(dataset_class)
@@ -165,7 +179,14 @@ def train_model(
             generator=generator,
         )
 
-    model = get_class(model_class)(time_bins=time_bins).to(device)
+    # Keep model_class for direct callers and older checkpoint metadata.
+    resolved_model = (
+        OmegaConf.to_container(OmegaConf.create(model_config), resolve=True)
+        if model_config is not None
+        else {"_target_": model_class}
+    )
+    resolved_model = {**resolved_model, "time_bins": time_bins}
+    model = instantiate(resolved_model).to(device)
     pos_weight = negatives / positives if balance_classes else 1.0
     criterion = nn.BCEWithLogitsLoss(
         pos_weight=torch.tensor(pos_weight, dtype=torch.float32, device=device)
@@ -219,7 +240,8 @@ def train_model(
             torch.save(
                 {
                     "model_state_dict": model.state_dict(),
-                    "model_class": model_class,
+                    "model_config": resolved_model,
+                    "model_class": resolved_model["_target_"],
                     "dataset_class": dataset_class,
                     "time_bins": time_bins,
                     "mean": mean,
@@ -232,8 +254,31 @@ def train_model(
                 checkpoint_file,
             )
 
-    checkpoint = torch.load(checkpoint_file, map_location=device, weights_only=True)
-    model.load_state_dict(checkpoint["model_state_dict"])
+    model, _ = load_checkpoint(checkpoint_file, device)
+    validation_metrics, targets, probabilities = run_epoch(
+        model, make_loader(val_files), criterion, device,
+        threshold=threshold, return_predictions=True,
+    )
+    (output_dir / "validation_metrics.json").write_text(
+        json.dumps(validation_metrics, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    metadata = pl.concat(
+        [
+            pl.read_parquet(file, columns=["station_id", "window_start", "label"])
+            .with_row_index("row")
+            .with_columns(pl.lit(file.stem).alias("day"))
+            for file in val_files
+        ]
+    )
+    if metadata.height != len(targets) or metadata["label"].to_list() != targets:
+        raise ValueError("Validation predictions do not match Parquet row order")
+    metadata.with_columns(pl.Series("score", probabilities)).write_parquet(
+        output_dir / "validation_predictions.parquet"
+    )
+    if not evaluate_test:
+        return validation_metrics
+
     metrics = run_epoch(
         model, make_loader(test_files), criterion, device, threshold=threshold
     )

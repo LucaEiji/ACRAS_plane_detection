@@ -1,4 +1,5 @@
 defaults:
+  - model: airplane_cnn
   - _self_
   - experiments: null
   - override hydra/job_logging: disabled
@@ -8,11 +9,10 @@ dataset_dir: data/processed/window_datasets/30s_stride30s_J_5000m_label6s_comple
 # Use different dates for each split, including both stations together.
 train_dates: ???
 val_dates: ???
-test_dates: ???
+test_dates: []  # Required only when training.evaluate_test=true.
 output_dir: outputs/training/${now:%Y-%m-%d_%H-%M-%S}
 
 training:
-  model_class: acras.model.jet_detector.AirplaneCNN
   dataset_class: acras.data.lf_spectrogram_dataset.LfSpectrogramDataset
   time_bins: 30
   batch_size: 32
@@ -23,6 +23,7 @@ training:
   threshold: 0.5
   seed: 42
   device: auto  # CUDA, then Apple MPS, otherwise CPU.
+  evaluate_test: true  # Set false while comparing configurations.
 
 hydra:
   run:

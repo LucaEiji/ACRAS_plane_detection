@@ -1,4 +1,4 @@
-"""Train the LF CNN using Hydra configuration."""
+"""Train the selected model using Hydra configuration."""
 
 import hydra
 from omegaconf import DictConfig, OmegaConf
@@ -18,9 +18,11 @@ def main(cfg: DictConfig) -> None:
     OmegaConf.save(cfg, output_dir / "config.yaml", resolve=True)
 
     metrics = train_model(
-        train_files, val_files, test_files, output_dir, **cfg.training
+        train_files, val_files, test_files, output_dir,
+        model_config=cfg.model, **cfg.training
     )
-    print(f"Test F1: {metrics['f1']:.3f} | Results: {output_dir}")
+    split = "Test" if cfg.training.evaluate_test else "Validation"
+    print(f"{split} F1: {metrics['f1']:.3f} | Results: {output_dir}")
 
 
 if __name__ == "__main__":
