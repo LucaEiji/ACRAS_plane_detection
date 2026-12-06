@@ -52,7 +52,7 @@ def test_evaluate_streams_tolerance_and_flybys(monkeypatch):
     })
     monkeypatch.setattr(evaluation, "load_raw_sonic_observations", lambda *args: sonic)
     monkeypatch.setattr(evaluation, "load_aircraft_observations", lambda *args: None)
-    monkeypatch.setattr(evaluation, "get_label", lambda *args: (
+    monkeypatch.setattr(evaluation, "get_label", lambda *args, **kwargs: (
         {evaluation.TRACKED: True, evaluation.OTHER: False},
         [{"icao24": "jet", "engine_type": "J", "distance_m": 1000}],
     ))
@@ -70,3 +70,37 @@ def test_evaluate_streams_tolerance_and_flybys(monkeypatch):
     assert result["metrics"]["tp"] == 1
     assert result["tolerance_metrics"][1]["tp"] == 2
     assert result["flybys"][0]["detected_proportion"] == {0: 0.5, 1: 1.0}
+
+
+def test_evaluate_labels_the_six_seconds_before_window_end(monkeypatch):
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    sonic = pl.DataFrame({
+        "station_id": [1, 1],
+        "time": [start + timedelta(seconds=i) for i in (29, 30)],
+        "lf_spectrogram": [[2.0] * 801] * 2,
+    })
+    monkeypatch.setattr(evaluation, "load_raw_sonic_observations", lambda *args: sonic)
+    monkeypatch.setattr(evaluation, "load_aircraft_observations", lambda *args: None)
+
+    def get_label(_observations, time, _station, **kwargs):
+        # A jet at t-6 counts; one exactly at the next window end does not.
+        nearby = (time - start).total_seconds() in (24, 31)
+        aircraft = (
+            [{"icao24": "jet", "engine_type": "J", "distance_m": 1000}]
+            if nearby else []
+        )
+        return {evaluation.TRACKED: nearby, evaluation.OTHER: False}, aircraft
+
+    monkeypatch.setattr(evaluation, "get_label", get_label)
+
+    class Model(torch.nn.Module):
+        def forward(self, windows):
+            return windows[:, 0, 0]
+
+    result = evaluation.evaluate(
+        Model(), ["2026-01-01"], "cpu", ["J"],
+        mean=0, std=1, window_seconds=1, gap_seconds=(0,),
+    )
+    assert result["metrics"]["tp"] == 1
+    assert result["metrics"]["fp"] == 1
+    assert result["flybys"][0]["start"] == start + timedelta(seconds=31)

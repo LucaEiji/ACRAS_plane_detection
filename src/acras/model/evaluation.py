@@ -1,6 +1,7 @@
 from collections import Counter, deque
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, timedelta
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -151,11 +152,13 @@ def evaluate(
 ) -> dict[str, Any]:
     """Stream day windows and return per-second metrics and observed flybys.
 
-    Use the training normalization mean and std. Flyby proportions cover only
-    valid observed seconds; missing acoustic or aircraft data can split them.
+    Use the training normalization mean and std. Per-second labels describe
+    aircraft presence during the six seconds before each window end, excluding
+    the end itself. Flybys use instantaneous positions at the window end;
+    missing acoustic or aircraft data can split them.
     If false_positive_radius_m exceeds radius_m, seconds with a tracked
-    aircraft in that boundary zone and none within radius_m are excluded from
-    per-second confusion counts, regardless of prediction. It defaults to
+    aircraft in that boundary zone and none within radius_m during the six
+    seconds are excluded from confusion counts, regardless of prediction. It defaults to
     radius_m, so no boundary seconds are excluded. The result reports their
     count as excluded_boundary_seconds; flybys still use radius_m.
     The per_station section provides the same counts and tolerance metrics
@@ -206,6 +209,15 @@ def evaluate(
         )
         loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
 
+        reference = lru_cache(maxsize=32)(
+            partial(
+                get_label,
+                observations,
+                engines_to_track=tracked_engines,
+                radius_m=radius_m,
+            )
+        )
+
         for prediction in _iter_predictions(model, loader, device):
             station = prediction["station_id"]
             time = datetime.fromisoformat(prediction["time"])
@@ -223,10 +235,15 @@ def evaluate(
                 active_flybys[station] = {}
             previous_time[station] = time
 
-            # Which aircraft are actually within range at this second?
-            label, aircraft = get_label(
-                observations, time, station, tracked_engines, radius_m
-            )
+            # The model's label covers the six seconds before the window end.
+            interval = [reference(time - i * SECOND, station) for i in range(1, 7)]
+            label = {
+                TRACKED: any(flags[TRACKED] for flags, _ in interval),
+                OTHER: any(flags[OTHER] for flags, _ in interval),
+            }
+            interval_aircraft = [plane for _, planes in interval for plane in planes]
+            # Flyby intervals continue to use positions at the window end.
+            _, aircraft = reference(time, station)
             tracked_ids = {
                 a["icao24"] for a in aircraft
                 if a["distance_m"] <= radius_m and a["engine_type"] in tracked_engines
@@ -234,12 +251,12 @@ def evaluate(
             boundary = not label[TRACKED] and any(
                 a["engine_type"] in tracked_engines
                 and radius_m < a["distance_m"] <= false_positive_radius_m
-                for a in aircraft
+                for a in interval_aircraft
             )
             excluded_boundary_seconds += int(boundary)
             station_excluded[station] += int(boundary)
             other_engines = {
-                a["engine_type"] or "-" for a in aircraft
+                a["engine_type"] or "-" for a in interval_aircraft
                 if a["distance_m"] <= radius_m
                 and a["engine_type"] not in tracked_engines
             }
