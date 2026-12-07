@@ -30,6 +30,12 @@ data/*
 outputs/*
 !outputs/README.md
 
+# Keep CNN artifacts and notebook editor copies local.
+*.parquet
+*.pt
+*.log
+/.virtual_documents/
+
 # Confidential microphone information
 private/
 stations.json
