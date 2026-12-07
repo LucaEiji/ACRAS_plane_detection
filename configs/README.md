@@ -25,6 +25,8 @@ weekdays and weekends. Confirm API replay availability before downloading.
 `train_first_of_month.yaml` selects the first day of each month from November
 2025 through October 2026 for additional training data. It can be used with
 the downloader and both preprocessing scripts.
+`all_split_days.yaml` selects those first-of-month dates plus the existing
+downloaded days; it does not assign them to train, validation, or test splits.
 
 ```bash
 uv run python scripts/download_acras_days.py experiments=download_12_months
