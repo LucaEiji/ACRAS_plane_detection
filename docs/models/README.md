@@ -7,77 +7,41 @@ v1 has three blocks (16, 32, 64 channels); v2 has two (32, 64) with batch
 normalization before ReLU. Both finish with global average pooling, dropout
 and a linear classifier. See [`cnn.py`](../../src/acras/models/cnn.py).
 
-## Training
+The reusable [window helpers](../../src/acras/data/cnn_windows.py) load labeled
+Parquets, check day-based splits, and normalize spectrograms. They can be used
+with the CNNs from Python. These architectures are not wired into the main
+training command.
 
-From the project root, run `uv sync --locked`. Use daily Parquets with
+## Historical training setup
+
+The SCITAS runs used 30 s windows at stride 30 s, labeled positive for a jet
+within the 5 km radius during the final six seconds. The daily Parquets contain
 `lf_spectrogram`, `label`, and timezone-aware window timestamps. See
-[window preparation](../../scripts/README.md#create-the-window-dataset).
-The historical dataset uses 30 s windows at stride 30 s, labeled positive
-for a jet within the 5 km radius during the final six seconds. Data collection
-presets are in [`configs/experiments/`](../../configs/experiments/).
+[window preparation](../../scripts/README.md#create-the-window-dataset) for
+the general data pipeline.
 
-| Profile | Training dates | Windows |
+| Run | Training dates | Windows |
 | --- | --- | ---: |
-| `three_day` | 2025-11-16, 2026-04-16, 2026-10-16 | 16,733 |
-| `multi_day` | The 16th of each month from November 2025 to October 2026; May 23 replaces May 16 | 67,565 |
+| 3 days | 2025-11-16, 2026-04-16, 2026-10-16 | 16,733 |
+| 12 days | The 16th of each month from November 2025 to October 2026; May 23 replaces May 16 | 67,565 |
 
-Both profiles validate on 2026-03-23 and 2026-09-21 (11,489 windows). There
-is no test split. The date checks use Europe/Zurich. The spectrogram mean
-and standard deviation are fitted on training data only.
+Both runs validated on 2026-03-23 and 2026-09-21 (11,489 windows), with no
+test split. Splits used Europe/Zurich calendar dates, and the spectrogram mean
+and standard deviation were fitted on the training data only.
 
-```bash
-uv run --locked python scripts/train_cnn.py experiment=three_day cnn_variant=v1
-uv run --locked python scripts/train_cnn.py experiment=three_day cnn_variant=v2
-uv run --locked python scripts/train_cnn.py experiment=multi_day cnn_variant=v1
-uv run --locked python scripts/train_cnn.py experiment=multi_day cnn_variant=v2
-```
+The jobs used an NVIDIA L40S with CUDA 12.6, seed 42, batch size 32, Adam
+(learning rate 0.001), BCE with logits and dropout 0.3. They selected the
+checkpoint with the lowest validation loss and stopped after three epochs
+without improvement or at 50 epochs.
 
-[`configs/cnn.yaml`](../../configs/cnn.yaml) sets seed 42, batch size 32,
-Adam (learning rate 0.001), BCE with logits and dropout 0.3. Training stops
-after three epochs without a lower validation loss, or after 50 epochs.
-Each run writes `metrics.json` and the best-by-validation-loss `best.pt`,
-including training settings and normalization. Append `--cfg job --resolve`
-to preview settings. Override `dataset_dir` or `output_dir` as needed. The
-`legacy` profile supports custom splits and a chronological `mode=single_day`.
+## Results and reproducibility
 
-On SCITAS, use an approved Slurm GPU allocation and private storage for the
-Parquets and outputs. Add `device=cuda` to the commands above; no CPU fallback
-is used for an explicit CUDA request. To smoke-test on a new output directory,
-add `smoke_test=true epochs=1`. The archived runs used an L40S with CUDA 12.6.
-
-## Evaluation
-
-- [Historical SCITAS results](scitas-cnn-results.md): 3 vs. 12 training days,
-  using the labeled Parquet windows for classification and error analysis.
-
-```bash
-uv run --locked python scripts/compare_cnn.py --root outputs/cnn_comparison_three_day
-uv run --locked python scripts/evaluate_cnn.py --inference \
-  --metrics outputs/cnn_comparison_three_day/v1/metrics.json \
-  --checkpoint outputs/cnn_comparison_three_day/v1/best.pt \
-  --output-dir outputs/cnn_comparison_three_day/v1/evaluation
-```
-
-The first command compares a matched v1/v2 pair; the second evaluates one run.
-Omit `--inference` to plot its history without reading the Parquets. Inference
-uses the original checkpoint split paths and normalization. To replay the
-four historical checkpoints without the original training Parquets, pass the
-archive roots (each with `v1/` and `v2/`) and the two validation Parquets in their
-original row order:
-
-```bash
-uv run --locked python scripts/evaluate_cnn.py --device cuda \
-  --compare-scitas outputs/scitas_three_day outputs/scitas_results \
-  --validation-dir data/processed/window_datasets/30s_stride30s_J_5000m_label6s_complete \
-  --output-dir outputs/scitas_error_analysis_replay
-```
-
-Use a new output directory. Compare `reproduction.json` with the saved training
-metrics; `error_windows.csv` contains individual decisions for local analysis.
-See [the replay caveat](scitas-cnn-results.md#verification-and-scope) for a
-known near-threshold CPU/GPU difference.
-Keep all inputs, checkpoints and detailed exports private. Only aggregate
-tables and figures are included here.
+The [SCITAS report](scitas-cnn-results.md) records the archived metrics,
+figures and error analysis. The original training and evaluation commands,
+experiment configuration and plot-generation tools are not included here.
+This checkout therefore does not reproduce the runs, regenerate the figures
+or recreate the per-window export. The private data and trained weights are
+also not included. The notebook below can inspect an existing export locally.
 
 ## Local SCITAS error explorer
 
@@ -103,5 +67,5 @@ individual scores.
 ## Tests
 
 ```bash
-MPLBACKEND=Agg uv run --locked pytest
+uv run --locked pytest tests/test_cnn.py
 ```

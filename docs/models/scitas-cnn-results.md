@@ -9,11 +9,11 @@ The figures and tables in this report are aggregate results.
 
 ## Setup and verification
 
-The [three-day profile](README.md#training) uses
+The [historical three-day run](README.md#historical-training-setup) used
 2025-11-16, 2026-04-16, and 2026-10-16, a subset of the
-[twelve-day profile](README.md#training). The metric histories account for
-16,733 and 67,565 training windows, respectively. The profiles use the same
-validation dates (2026-03-23 and 2026-09-21); all four histories report
+[twelve-day split](README.md#historical-training-setup). The metric histories
+account for 16,733 and 67,565 training windows, respectively. The runs used the
+same validation dates (2026-03-23 and 2026-09-21); all four histories report
 11,489 validation windows, including 2,471 proxy positives (21.5%).
 
 In each `metrics.json`, the recorded `best_epoch` matches the epoch with the
@@ -45,12 +45,8 @@ twelve-day counterparts.
 
 ![Validation loss, average precision, F1 at 0.5, and Slurm elapsed time for both CNNs trained on three or twelve days](figures/scitas-three-vs-twelve-days.png)
 
-Regenerate the figure from the four local `metrics.json` files in an
-environment with Matplotlib installed:
-
-```bash
-uv run --locked python scripts/plot_scitas_cnn.py --three-day-root outputs/scitas_three_day --twelve-day-root outputs/scitas_results --output outputs/scitas-three-vs-twelve-days.png
-```
+The figure was generated from the four archived `metrics.json` files. See
+[reproducibility limits](README.md#results-and-reproducibility).
 
 The twelve-day learning curves also show why the selection criterion matters.
 Peak validation F1 was 0.6094 at epoch 5 for v1 and 0.6041 at epoch 2 for v2;
@@ -91,10 +87,9 @@ replay returned one fewer FP for v1 / 12 days (597 vs. 598 in the GPU archive).
 The smallest archived logit among those 598 false positives is about
 `+2.56e-6`. A sign change that close to zero is consistent with numerical
 differences between inference backends; the exact change would require comparing
-the logits from both runs. The cutoff and predictions are left as computed, so
-the replay can differ from the archived confusion matrix. See the
-[CUDA checkpoint replay](README.md#evaluation)
-for the commands to check the four GPU decision sets against the archive.
+the logits from both runs. The cutoff and predictions were left as computed.
+The [local error explorer](README.md#local-scitas-error-explorer) can inspect
+the original export but does not rerun the checkpoints.
 
 | Model | Epoch | TN | FP | FN | TP | Precision | Recall | FPR |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

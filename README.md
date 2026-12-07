@@ -19,8 +19,8 @@ lookup described in [data/README.md](data/README.md).
 The pipeline downloads a day, prepares aircraft observations, and creates labeled
 windows. See [scripts/README.md](scripts/README.md) for commands and options.
 
-For the CNN v1/v2 experiments, see the [SCITAS CNN guide](docs/models/README.md)
-and the [three- vs. twelve-day results](docs/models/scitas-cnn-results.md).
+For the CNN v1/v2 architectures, see the [CNN overview](docs/models/README.md)
+and the [archived three- vs. twelve-day SCITAS results](docs/models/scitas-cnn-results.md).
 
 Run the development checks:
 
