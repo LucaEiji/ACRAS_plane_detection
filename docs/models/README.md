@@ -7,10 +7,7 @@ v1 has three blocks (16, 32, 64 channels); v2 has two (32, 64) with batch
 normalization before ReLU. Both finish with global average pooling, dropout
 and a linear classifier. See [`cnn.py`](../../src/acras/models/cnn.py).
 
-The reusable [window helpers](../../src/acras/data/cnn_windows.py) load labeled
-Parquets, check day-based splits, and normalize spectrograms. They can be used
-with the CNNs from Python. These architectures are not wired into the main
-training command.
+These architectures are not wired into the main training command.
 
 ## Historical training setup
 

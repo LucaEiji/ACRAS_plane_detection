@@ -1,13 +1,8 @@
-"""Synthetic checks for the CNN architectures and window helpers."""
+"""Synthetic checks for the CNN architectures."""
 
-from datetime import UTC, datetime, timedelta
-
-import numpy as np
-import polars as pl
 import pytest
 import torch
 
-from acras.data import cnn_windows
 from acras.models.cnn import build_model
 
 
@@ -38,45 +33,3 @@ def test_v2_updates_batch_norm_and_returns_logits():
         assert layer.num_batches_tracked.item() == 1
     with pytest.raises(ValueError, match="Unknown CNN model"):
         build_model("unknown", (16, 32, 64), 0.3)
-
-
-def test_parquet_loading_normalization_and_splits(tmp_path):
-    start = datetime(2026, 1, 1, tzinfo=UTC)
-    path = tmp_path / "windows.parquet"
-    pl.DataFrame(
-        {
-            "lf_spectrogram": [[[float(i), float(i + 1)]] for i in range(4)],
-            "label": [0, 1, 0, 1],
-            "window_start": [start + timedelta(minutes=i) for i in range(4)],
-            "window_end": [start + timedelta(minutes=i, seconds=30) for i in range(4)],
-        }
-    ).write_parquet(path)
-    rows = cnn_windows.load_windows([path], "lf_spectrogram", "Europe/Zurich")
-    assert rows[0][0].shape == (1, 2)
-    train, validation = cnn_windows.chronological_split(rows, 0.5)
-    assert max(row[3] for row in train) <= min(row[2] for row in validation)
-    mean, std = cnn_windows.normalization_stats(train)
-    assert np.isclose(mean, 1.0)
-    assert np.isclose(std, np.sqrt(0.5))
-    normalized, _ = cnn_windows.WindowDataset(validation, mean, std, (1, 2))[0]
-    assert np.isclose(normalized[0, 0, 0].item(), (2.0 - mean) / std)
-    with pytest.raises(ValueError, match="Calendar days must not overlap"):
-        cnn_windows.validate_days(train, validation)
-
-
-def test_chronological_split_discards_overlapping_windows():
-    start = datetime(2026, 1, 1, tzinfo=UTC)
-    spectrum = np.zeros((1, 2), dtype=np.float32)
-    rows = [
-        (
-            spectrum,
-            0,
-            start + timedelta(seconds=i * 10),
-            start + timedelta(seconds=i * 10 + 30),
-            start.date(),
-        )
-        for i in range(8)
-    ]
-    train, validation = cnn_windows.chronological_split(rows, 0.5)
-    assert max(row[3] for row in train) <= min(row[2] for row in validation)
-    assert len(train) + len(validation) < len(rows)
