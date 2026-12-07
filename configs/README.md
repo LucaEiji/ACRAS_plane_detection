@@ -7,6 +7,9 @@
 All three scripts use `dates=[YYYY-MM-DD,...]` or a date experiment preset. See
 [scripts/README.md](../scripts/README.md) for commands, overrides, and config previews.
 
+- `cnn.yaml`: CNN training and data-split profiles; select `cnn_variant=v1` or
+  `cnn_variant=v2`.
+
 ## Experiments
 
 Presets in `experiments/` override the main config. `download_12_months.yaml`
