@@ -79,6 +79,27 @@ known near-threshold CPU/GPU difference.
 Keep all inputs, checkpoints and detailed exports private. Only aggregate
 tables and figures are included here.
 
+## Local SCITAS error explorer
+
+Open [`sandbox/03_scitas_error_explorer.ipynb`](../../sandbox/03_scitas_error_explorer.ipynb)
+in JupyterLab. From the repository root, in a local Python environment:
+
+```bash
+python -m pip install jupyterlab ipywidgets numpy pandas pyarrow matplotlib tzdata
+python -m jupyterlab --ip=127.0.0.1 sandbox/03_scitas_error_explorer.ipynb
+```
+
+Select that environment's Python kernel and run all cells. The notebook reads:
+
+- `outputs/scitas_error_analysis/error_windows.csv`
+- `2026-03-23.parquet` and `2026-09-21.parquet` under
+  `data/processed/window_datasets/30s_stride30s_J_5000m_label6s_complete/`
+  (the original validation Parquets, in their original row order).
+
+These inputs are private and are not included in Git. Clear all cell outputs
+before saving the notebook for sharing: the gallery shows private spectra and
+individual scores.
+
 ## Tests
 
 ```bash
