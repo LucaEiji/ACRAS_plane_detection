@@ -18,6 +18,7 @@ class AngularCNNGRU(MultimodalCNNGRU):
         angular_time_kernel=3,
         azimuth_kernel=5,
         elevation_kernel=3,
+        angular_pooling="average",
     ):
         super().__init__(time_bins, encoder_time_kernels, gru_num_layers)
         self.azimuth_encoder = AngularCNNEncoder(
@@ -27,6 +28,7 @@ class AngularCNNGRU(MultimodalCNNGRU):
             time_kernel=angular_time_kernel,
             angle_kernel=azimuth_kernel,
             embedding_size=angular_embedding_size,
+            pooling=angular_pooling,
         )
         self.elevation_encoder = AngularCNNEncoder(
             bins=45,
@@ -35,5 +37,6 @@ class AngularCNNGRU(MultimodalCNNGRU):
             time_kernel=angular_time_kernel,
             angle_kernel=elevation_kernel,
             embedding_size=angular_embedding_size,
+            pooling=angular_pooling,
         )
         self.initialize_fusion(angular_embedding_size)

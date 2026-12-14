@@ -1,0 +1,7 @@
+defaults:
+  - angular_cnn_gru
+  - _self_
+
+# E: third block, keeping the branch output size fixed.
+azimuth_channels: [16, 32, 32]
+elevation_channels: [8, 16, 16]

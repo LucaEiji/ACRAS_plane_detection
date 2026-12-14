@@ -21,11 +21,15 @@ class AngularConvBlock(nn.Module):
     def forward(self, inputs):
         p = self.angle_padding
         if p:
-            left = inputs[..., -p:] if self.circular else inputs[..., :1].expand(
-                *inputs.shape[:-1], p
+            left = (
+                inputs[..., -p:]
+                if self.circular
+                else inputs[..., :1].expand(*inputs.shape[:-1], p)
             )
-            right = inputs[..., :p] if self.circular else inputs[..., -1:].expand(
-                *inputs.shape[:-1], p
+            right = (
+                inputs[..., :p]
+                if self.circular
+                else inputs[..., -1:].expand(*inputs.shape[:-1], p)
             )
             x = torch.cat((left, inputs, right), dim=-1)
         else:
@@ -53,6 +57,7 @@ class AngularCNNEncoder(nn.Module):
         time_kernel=3,
         angle_kernel=5,
         embedding_size=16,
+        pooling="average",
     ):
         super().__init__()
         if bins < 2 or embedding_size < 1:
@@ -64,6 +69,9 @@ class AngularCNNEncoder(nn.Module):
         if circular and angle_kernel // 2 > bins:
             raise ValueError("Circular padding cannot exceed the number of bins")
         self.bins = bins
+        if pooling not in ("average", "average_max"):
+            raise ValueError("pooling must be average or average_max")
+        self.pooling = pooling
         self.pooled_bins = 1 if circular else 3
         blocks = []
         previous = 1
@@ -73,16 +81,22 @@ class AngularCNNEncoder(nn.Module):
             )
             previous = width
         self.blocks = nn.Sequential(*blocks)
-        self.projection = nn.Linear(previous * self.pooled_bins, embedding_size)
+        statistics = 2 if pooling == "average_max" else 1
+        self.projection = nn.Linear(
+            previous * self.pooled_bins * statistics, embedding_size
+        )
 
     def forward(self, profile: torch.Tensor):
         if profile.ndim != 3 or profile.shape[-1] != self.bins:
             raise ValueError(f"Expected (B, time, {self.bins}) angular profile")
         x = self.blocks(profile.unsqueeze(1))  # (B, channels, time, angle)
         # Explicit means avoid CUDA adaptive-pooling backward nondeterminism.
-        x = torch.stack(
-            [region.mean(-1) for region in x.tensor_split(self.pooled_bins, dim=-1)],
-            dim=-1,
-        )
+        regions = x.tensor_split(self.pooled_bins, dim=-1)
+        means = torch.stack([region.mean(-1) for region in regions], dim=-1)
+        if self.pooling == "average_max":
+            maxima = torch.stack([region.max(-1).values for region in regions], dim=-1)
+            x = torch.cat((means, maxima), dim=1)
+        else:
+            x = means
         x = x.permute(0, 2, 1, 3).flatten(start_dim=2)
         return self.projection(x)

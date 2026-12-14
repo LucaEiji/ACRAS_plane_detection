@@ -1,0 +1,6 @@
+defaults:
+  - angular_cnn_gru
+  - _self_
+
+# A: nine-second temporal receptive field.
+angular_time_kernel: 5

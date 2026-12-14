@@ -170,6 +170,42 @@ same multimodal fusion and temporal classification code.
 
 ### Reproducible angular-feature comparison on Kuma
 
+For the expanded CNN comparison plus peak-enriched summaries, use
+`scripts/train_angles_variants_kuma.sbatch`. This is one array of 14 tasks:
+
+| Tasks (unweighted / weighted) | Model config | Change |
+| --- | --- | --- |
+| 0 / 1 | `angular_cnn_gru` | Fresh average-pooling reference |
+| 2 / 3 | `angular_cnn_temporal` | A: time kernel 5 |
+| 4 / 5 | `angular_cnn_wide` | B: DOA kernel 7, elevation kernel 5 |
+| 6 / 7 | `angular_cnn_max` | C: concatenate average and maximum pooling |
+| 8 / 9 | `angular_cnn_temporal_max` | D: A plus C |
+| 10 / 11 | `angular_cnn_deep` | E: third block, channels `[16,32,32]` / `[8,16,16]` |
+| 12 / 13 | `summary_cnn_gru` | Summaries with peak position and dominance |
+
+All tasks use the existing `angular_comparison` split/training preset at seed
+42. The script fixes the task matrix so weighted and unweighted pairs differ
+only by the loss weighting. Each task records its resolved model config and the
+usual source, software and data provenance. Original model/checkpoint defaults
+still use average pooling. Mean/max doubles the projection input width, while
+each branch still outputs 16 features per second. Maximum pooling is computed
+over angle only, within the same regions as average pooling.
+
+```bash
+sbatch --exclude=kl020 scripts/train_angles_variants_kuma.sbatch
+```
+
+The expanded script requests **three hours per task** to allow for wider and
+deeper CNNs; this is a ceiling, not a runtime estimate. All tasks are eligible
+to run concurrently, subject to Slurm availability and account limits. Logs
+are `slurm-acras-angle-variants-ARRAYID_TASK.out`; outputs are
+`outputs/training/angle-variants-ARRAYID-TASK/`. Reuse the existing three-feature
+Parquet dataset. Sync `src/`, `scripts/`, `configs/` and `tests/` before submission,
+and keep the source, packages and dataset fixed until the entire array finishes.
+Run the focused tests including `tests/test_angular_variants.py` on Kuma first.
+The local tests check seeded CPU repeatability; strict CUDA determinism must
+also succeed on the cluster. A single seed is the initial screening stage.
+
 `scripts/train_angles_kuma.sbatch` submits four tasks, all at learning rate
 0.0003, seed 42, 20 epochs, batch size 32, weight decay 0.0001 and threshold
 0.5. The `angular_comparison` preset reuses the 25 training dates and validation

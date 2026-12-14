@@ -1,0 +1,7 @@
+defaults:
+  - angular_cnn_gru
+  - _self_
+
+# B: broader local angular context.
+azimuth_kernel: 7
+elevation_kernel: 5

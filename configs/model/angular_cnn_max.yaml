@@ -1,0 +1,6 @@
+defaults:
+  - angular_cnn_gru
+  - _self_
+
+# C: retain both diffuse and strongly localized responses.
+angular_pooling: average_max

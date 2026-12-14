@@ -7,3 +7,4 @@ elevation_channels: [8, 16]
 angular_time_kernel: 3
 azimuth_kernel: 5
 elevation_kernel: 3
+angular_pooling: average
