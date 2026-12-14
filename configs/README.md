@@ -20,6 +20,12 @@ All three scripts use `dates=[YYYY-MM-DD,...]` or a date experiment preset. See
 
 ## Experiments
 
+`lf_angles_vlf.yaml` is a window-creation preset for LF spectra, LF DOA,
+LF elevation and VLF spectra only. It writes to a separate
+`data/processed/scitas_windows_lf_angles_vlf` directory. VLF DOA/elevation are
+excluded. `SonicFeatureDataset` can read these four inputs and fit separate
+training statistics; VLF model integration is a separate step.
+
 Presets in `experiments/` override the main config. `download_12_months.yaml`
 selects the 16th of each month from November 2025 to October 2026, mixing
 weekdays and weekends. Confirm API replay availability before downloading.

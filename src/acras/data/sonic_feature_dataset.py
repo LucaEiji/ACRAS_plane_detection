@@ -13,19 +13,22 @@ FEATURE_WIDTHS = {
     "lf_spectrogram": 801,
     "lf_azimuth": 180,
     "lf_elevation": 45,
+    "vlf_spectrogram": 200,
 }
 INPUT_NAMES = {
     "lf_spectrogram": "lf",
     "lf_azimuth": "azimuth",
     "lf_elevation": "elevation",
+    "vlf_spectrogram": "vlf",
 }
 
 
 class SonicFeatureDataset(Dataset):
     """Return a tensor for one feature or a time-aligned mapping for several.
 
-    Time is axis 0 of each feature. The LF spectrogram's other axis is
-    frequency; azimuth and elevation have angular profile bins.
+    Time is axis 0 of each feature. Spectrograms use frequency on axis 1;
+    LF azimuth and elevation use angular profile bins. VLF directional
+    profiles are deliberately excluded from the supported training inputs.
     """
 
     def __init__(
