@@ -1,0 +1,9 @@
+_target_: acras.model.angular_cnn_gru.AngularCNNGRU
+encoder_time_kernels: [3, 3, 3]
+gru_num_layers: 1
+angular_embedding_size: 16
+azimuth_channels: [16, 32]
+elevation_channels: [8, 16]
+angular_time_kernel: 3
+azimuth_kernel: 5
+elevation_kernel: 3

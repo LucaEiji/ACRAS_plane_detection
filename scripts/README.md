@@ -135,6 +135,25 @@ augmentation option is retained for comparison with the upcoming angular CNN.
 Replay inference still accepts LF-only inputs; use the regular held-out
 `scripts/evaluate.py` entry point for this multimodal model.
 
+### CNN–GRU with learned angular encoders
+
+Select `experiments=angular_cnn` for the same input features and fusion layout
+with learned angular CNNs. DOA uses channels `[16,32]` and kernels `(3,5)`;
+elevation uses `[8,16]` and `(3,3)`. Kernel axes are time and angle. Stride is
+one, keeping one output per second. DOA padding wraps angle, elevation repeats
+edge values, and time uses zero padding. DOA averages over angle after local
+temporal processing, while elevation retains three ordered angular regions.
+Both branches project to 16 features per second before the shared fusion and
+GRU. Whole-window DOA rotations leave the DOA embedding invariant up to floating
+point rounding, so augmentation is mathematically redundant for this default
+architecture as well as for the summary model.
+
+Tune `model.azimuth_channels`, `model.elevation_channels`,
+`model.angular_time_kernel`, `model.azimuth_kernel`, `model.elevation_kernel`,
+and `model.angular_embedding_size` through Hydra. Compare models with identical
+day splits and training settings. Both reuse the existing LF encoder and the
+same multimodal fusion and temporal classification code.
+
 Evaluate a checkpoint on days with raw SONIC data and prepared aircraft CSVs:
 
 ```bash
