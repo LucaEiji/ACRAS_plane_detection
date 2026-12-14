@@ -104,7 +104,7 @@ shaped `(B,)`. The dataset and training loop stay unchanged.
 
 Select a dataset implementation in the same way with
 `training.dataset_class=acras.data.my_dataset.MyDataset`. The default is
-`acras.data.lf_spectrogram_dataset.LfSpectrogramDataset`.
+`acras.data.sonic_feature_dataset.SonicFeatureDataset`.
 Its constructor must accept `files`, `time_bins`, `mean`, and `std`; it must
 provide `fit_normalization()` returning `(mean, std)` and yield `(inputs, label)`
 tensors. Normalization is fitted on training files only. Daily Parquet files
@@ -282,7 +282,7 @@ After downloading the selected days and preparing their aircraft observations, r
 uv run python scripts/create_window_dataset.py 'dates=[2026-09-16,2026-09-20]'
 ```
 
-Settings are in `configs/window_dataset.yaml`. Override any setting using
+Settings are in `configs/window_creation.yaml`. Override any setting using
 `key=value` on the command line. Each date covers a local calendar day in
 `Europe/Zurich`, like the downloader.
 
@@ -341,6 +341,25 @@ observations are missing. Grounded aircraft are not excluded.
 | `lf_elevation`, `vlf_elevation` | No | Elevation arrays |
 
 Requested bands and fields must exist in the raw data.
+
+To create aligned LF spectrogram, azimuth, and elevation windows in a separate
+dataset directory, use the `lf_angles` preset with explicit dates and raw paths:
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/create_window_dataset.py \
+  experiments=lf_angles 'dates=[2026-09-16]' \
+  raw_dir=data/raw/train aircraft_dir=data/interim/scitas_aircraft
+```
+
+The resulting files contain `lf_spectrogram`, `lf_azimuth`, and
+`lf_elevation`, with time first in each array. The configurable
+`SonicFeatureDataset` returns a tensor when one feature is selected or a mapping
+when several are selected. For future multimodal models, set
+`training.dataset_class=acras.data.sonic_feature_dataset.SonicFeatureDataset` and
+`training.dataset_features=[lf_spectrogram,lf_azimuth,lf_elevation]`.
+Normalization is fitted separately for each selected modality on training
+data. VLF fields are not included. Current model configs still select LF-only
+inputs.
 
 Spectra are stored as time × frequency lists without averaging, padding, or
 interpolation. Each window also includes `sample_times`, `sample_count`,

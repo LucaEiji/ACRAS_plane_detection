@@ -13,6 +13,15 @@ from acras.checkpoints import load_checkpoint
 from acras.paths import PROJECT_ROOT
 from acras.training import run_epoch
 
+LEGACY_LF_DATASET = "acras.data.lf_spectrogram_dataset.LfSpectrogramDataset"
+
+
+def dataset_class_from_checkpoint(path):
+    """Read old LF checkpoints without retaining their former dataset class."""
+    if path == LEGACY_LF_DATASET:
+        path = "acras.data.sonic_feature_dataset.SonicFeatureDataset"
+    return get_class(path)
+
 
 @hydra.main(version_base=None, config_path="../configs", config_name="evaluate")
 def main(cfg: DictConfig) -> None:
@@ -40,10 +49,13 @@ def main(cfg: DictConfig) -> None:
     for file in files:
         if not file.is_file():
             raise FileNotFoundError(file)
-    dataset_cls = get_class(checkpoint["dataset_class"])
+    dataset_cls = dataset_class_from_checkpoint(checkpoint["dataset_class"])
+    dataset_kwargs = checkpoint.get("dataset_kwargs") or {
+        "mean": checkpoint["mean"], "std": checkpoint["std"]
+    }
     dataset = dataset_cls(
         files, time_bins=checkpoint["time_bins"],
-        mean=checkpoint["mean"], std=checkpoint["std"],
+        **dataset_kwargs,
     )
     criterion = nn.BCEWithLogitsLoss(
         pos_weight=torch.tensor(checkpoint["pos_weight"], device=device)

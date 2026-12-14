@@ -13,7 +13,8 @@ test_dates: []  # Required only when training.evaluate_test=true.
 output_dir: outputs/training/${now:%Y-%m-%d_%H-%M-%S}
 
 training:
-  dataset_class: acras.data.lf_spectrogram_dataset.LfSpectrogramDataset
+  dataset_class: acras.data.sonic_feature_dataset.SonicFeatureDataset
+  dataset_features: null  # Set to selected Parquet columns for multimodal data.
   time_bins: 30
   batch_size: 32
   epochs: 20

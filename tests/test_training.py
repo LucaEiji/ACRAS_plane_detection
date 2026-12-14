@@ -11,7 +11,7 @@ from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
 from acras.checkpoints import load_checkpoint
-from acras.data.lf_spectrogram_dataset import LfSpectrogramDataset
+from acras.data.sonic_feature_dataset import SonicFeatureDataset
 from acras.model.cnn_gru import AirplaneCNNGRU
 from acras.model.jet_detector import AirplaneCNN
 from acras.paths import PROJECT_ROOT
@@ -41,7 +41,7 @@ def daily_files(tmp_path):
 
 
 def test_dataset_and_classifier_use_time_before_frequency(daily_files):
-    dataset = LfSpectrogramDataset([daily_files[0]], time_bins=2)
+    dataset = SonicFeatureDataset([daily_files[0]], time_bins=2)
     lf, label = dataset[1]
     assert lf.shape == (2, 801)
     assert torch.all(lf == 2)
@@ -289,6 +289,14 @@ def test_final_evaluation_rejects_used_dates_and_saves_metrics(
         cfg.output_dir = str(tmp_path / "evaluation")
         with pytest.raises(ValueError, match="held-out"):
             script.main.__wrapped__(cfg)
+
+        checkpoint_file = output / "best.pt"
+        checkpoint = torch.load(checkpoint_file, weights_only=True)
+        checkpoint["dataset_class"] = (
+            "acras.data.lf_spectrogram_dataset.LfSpectrogramDataset"
+        )
+        checkpoint.pop("dataset_kwargs")
+        torch.save(checkpoint, checkpoint_file)
 
         cfg.test_dates = [daily_files[2].stem]
         script.main.__wrapped__(cfg)

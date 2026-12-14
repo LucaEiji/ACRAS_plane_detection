@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 
-from acras.data import window_dataset
-from acras.data.window_dataset import (
+from acras.data import window_dataset_builder
+from acras.data.window_dataset_builder import (
     _add_window_features,
     _add_window_labels,
     _create_windows,
@@ -169,7 +169,7 @@ def test_create_multiple_daily_parquets(tmp_path):
 )
 def test_daily_boundaries_follow_local_timezone(day, hours, monkeypatch, tmp_path):
     create = MagicMock(return_value=0)
-    monkeypatch.setattr(window_dataset, "create_window_dataset", create)
+    monkeypatch.setattr(window_dataset_builder, "create_window_dataset", create)
 
     create_window_dataset_multi_days([day], tmp_path, tmp_path, tmp_path, **OPTIONS)
 

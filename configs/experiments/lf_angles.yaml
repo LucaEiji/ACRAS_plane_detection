@@ -1,0 +1,5 @@
+# @package _global_
+
+# Store LF spectra and their aligned angular profiles apart from LF-only data.
+features: [lf_spectrogram, lf_azimuth, lf_elevation]
+output_dir: data/processed/scitas_windows_lf_angles
