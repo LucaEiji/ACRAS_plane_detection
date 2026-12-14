@@ -86,3 +86,27 @@ def test_mapping_inputs_reach_model_in_epoch(tmp_path):
     moved = move_inputs_to_device(inputs, "cpu")
     assert moved.keys() == inputs.keys()
     assert all(value.device.type == "cpu" for value in moved.values())
+
+
+def test_transform_changes_training_sample_only(tmp_path):
+    file = tmp_path / "day.parquet"
+    _write_day(file, 0)
+    features = ["lf_spectrogram", "lf_azimuth", "lf_elevation"]
+
+    def mark_azimuth(inputs):
+        return {**inputs, "azimuth": inputs["azimuth"] + 1}
+
+    training = SonicFeatureDataset(
+        [file], time_bins=2, features=features, transform=mark_azimuth
+    )
+    evaluation = SonicFeatureDataset([file], time_bins=2, features=features)
+    training_inputs, training_label = training[0]
+    evaluation_inputs, evaluation_label = evaluation[0]
+    torch.testing.assert_close(
+        training_inputs["azimuth"], evaluation_inputs["azimuth"] + 1
+    )
+    torch.testing.assert_close(training_inputs["lf"], evaluation_inputs["lf"])
+    torch.testing.assert_close(
+        training_inputs["elevation"], evaluation_inputs["elevation"]
+    )
+    torch.testing.assert_close(training_label, evaluation_label)

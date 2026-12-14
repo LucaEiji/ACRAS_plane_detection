@@ -160,6 +160,7 @@ def train_model(
     model_class="acras.model.jet_detector.AirplaneCNN",
     dataset_class="acras.data.sonic_feature_dataset.SonicFeatureDataset",
     dataset_features=None,
+    train_transform=None,
     evaluate_test=True,
 ):
     """Train, restore the best validation checkpoint, and optionally test once."""
@@ -196,6 +197,7 @@ def train_model(
     torch.manual_seed(seed)
     rng = random.Random(seed)
     generator = torch.Generator().manual_seed(seed)
+    augmentation = instantiate(train_transform) if train_transform is not None else None
 
     # Use training statistics to normalize every split.
     train_data = dataset_cls(
@@ -207,8 +209,11 @@ def train_model(
     }
     del train_data
 
-    def make_loader(files, shuffle=False):
-        data = dataset_cls(files, time_bins=time_bins, **dataset_kwargs)
+    def make_loader(files, shuffle=False, training=False):
+        transform_kwargs = {"transform": augmentation} if training else {}
+        data = dataset_cls(
+            files, time_bins=time_bins, **dataset_kwargs, **transform_kwargs
+        )
         return DataLoader(
             data,
             batch_size=batch_size,
@@ -246,7 +251,7 @@ def train_model(
         # Shuffle days, then shuffle windows within each day.
         loss_sum, count = 0.0, 0
         for file in rng.sample(train_files, len(train_files)):
-            loader = make_loader([file], shuffle=True)
+            loader = make_loader([file], shuffle=True, training=True)
             if len(loader):
                 training = run_epoch(
                     model, loader, criterion, device, optimizer, threshold

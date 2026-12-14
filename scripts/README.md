@@ -361,6 +361,14 @@ Normalization is fitted separately for each selected modality on training
 data. VLF fields are not included. Current model configs still select LF-only
 inputs.
 
+For a model that consumes the azimuth input, use
+`augmentation=random_azimuth_shift` during training. This Hydra option rolls
+each 180-bin azimuth profile by one random offset per window, shared by all
+time steps. It applies only to training samples; validation and test data are
+unchanged. The default probability is 1.0; override it with
+`training.train_transform.probability=0.5` if desired. The transform uses the
+training seed, and the original Parquet files are not modified.
+
 Spectra are stored as time × frequency lists without averaging, padding, or
 interpolation. Each window also includes `sample_times`, `sample_count`,
 `station_id`, `window_start`, `window_end`, and `label`.

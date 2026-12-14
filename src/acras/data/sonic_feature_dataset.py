@@ -1,7 +1,7 @@
 """Read selected daily Parquet window features as normalized PyTorch tensors."""
 
 from bisect import bisect_right
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +37,7 @@ class SonicFeatureDataset(Dataset):
         mean: float = 0.0,
         std: float = 1.0,
         normalization: Mapping[str, Mapping[str, float]] | None = None,
+        transform: Callable | None = None,
     ):
         self.files = [Path(file) for file in files]
         if not self.files or len(set(self.files)) != len(self.files):
@@ -54,6 +55,7 @@ class SonicFeatureDataset(Dataset):
             raise ValueError("mean and std must be finite, with std > 0")
 
         self.time_bins = time_bins
+        self.transform = transform
         self.mean, self.std = float(mean), float(std)
         if normalization is None:
             normalization = {
@@ -137,6 +139,8 @@ class SonicFeatureDataset(Dataset):
                 np.ascontiguousarray(normalized, dtype=np.float32)
             )
         inputs = next(iter(tensors.values())) if len(tensors) == 1 else tensors
+        if self.transform is not None:
+            inputs = self.transform(inputs)
         return inputs, torch.tensor(label, dtype=torch.float32)
 
     def fit_normalization(self):
