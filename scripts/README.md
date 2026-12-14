@@ -128,9 +128,23 @@ and normalized entropy. DOA concentration is circular and uses no absolute angle
 Elevation also contributes a centroid and spread on relative bin positions.
 Shape weights are normalized contrast above each profile's minimum, not physical
 energy or calibrated probabilities. Flat profiles use uniform weights, avoiding
-undefined concentration or entropy. The circular DOA summaries are shift
-invariant, so rolling the DOA does not change this model's descriptors; the
-augmentation option is retained for comparison with the upcoming angular CNN.
+undefined concentration or entropy.
+
+The summary model config now enables `model.include_peak_features=true`, adding
+DOA peak cosine/sine and dominance, and elevation peak position and dominance.
+All descriptors are computed independently at each second; the GRU learns their
+evolution. Dominance is `(highest - second highest) / highest`, using response
+above the minimum. The second peak must be a distinct local maximum more than
+`model.peak_exclusion_bins=3` bins away. DOA distance wraps around; elevation
+endpoints are eligible. Flat-topped peaks use their descending edge; exact ties
+between separated peaks select the first index, with zero dominance indicating
+ambiguity. Flat profiles have zero peak position and dominance.
+
+DOA position changes under rotation, so whole-window random rotations now
+provide meaningful augmentation for the summary model. The previous descriptors
+remain invariant. Use `model.include_peak_features=false` to reproduce the older
+model. Python constructor defaults remain false so existing checkpoint configs
+restore their original projection dimensions; new Hydra runs enable the features.
 
 Replay inference still accepts LF-only inputs; use the regular held-out
 `scripts/evaluate.py` entry point for this multimodal model.
@@ -146,13 +160,51 @@ temporal processing, while elevation retains three ordered angular regions.
 Both branches project to 16 features per second before the shared fusion and
 GRU. Whole-window DOA rotations leave the DOA embedding invariant up to floating
 point rounding, so augmentation is mathematically redundant for this default
-architecture as well as for the summary model.
+angular CNN architecture.
 
 Tune `model.azimuth_channels`, `model.elevation_channels`,
 `model.angular_time_kernel`, `model.azimuth_kernel`, `model.elevation_kernel`,
 and `model.angular_embedding_size` through Hydra. Compare models with identical
 day splits and training settings. Both reuse the existing LF encoder and the
 same multimodal fusion and temporal classification code.
+
+### Reproducible angular-feature comparison on Kuma
+
+`scripts/train_angles_kuma.sbatch` submits four tasks, all at learning rate
+0.0003, seed 42, 20 epochs, batch size 32, weight decay 0.0001 and threshold
+0.5. The `angular_comparison` preset reuses the 25 training dates and validation
+dates 2026-01-17 / 2026-03-23 from `experiments/splits.yaml`. Test evaluation is
+disabled. Array indices 0/1 select summaries without/with class weighting;
+indices 2/3 select angular CNNs without/with weighting.
+
+First create the three-feature Parquet dataset for all training and validation
+days with `experiments=lf_angles`. Raw SONIC messages are required; LF-only
+Parquet files cannot recover azimuth or elevation. Keep the label/window
+settings identical to the baseline. In particular, obtain 2026-01-17 raw data
+if it is absent locally. Sync the code and the resulting Parquet files to Kuma,
+then run the focused model tests on Kuma before submitting production jobs.
+
+```bash
+sbatch --exclude=kl020 scripts/train_angles_kuma.sbatch
+```
+
+The two-hour limit applies to each task, not the entire array. An optional
+`--array=0-3%1` runs the tasks sequentially. The exclusion avoids the node that
+reported an ECC fault in the previous run; reconsider it after SCITAS repairs it.
+Logs use `slurm-acras-angles-ARRAYID_TASK.out`; results use
+`outputs/training/angles-ARRAYID-TASK/`.
+
+Strict deterministic PyTorch algorithms are enabled; unavailable deterministic
+kernels raise an error instead of silently using a nondeterministic path.
+The batch environment configures cuBLAS and Python hash seeding before startup.
+Every deterministic run writes `provenance.json` (source commit, hardware,
+software and SHA256 of the used Parquet files), `source.tar.gz`, and
+`requirements-frozen.txt` alongside its resolved config and usual outputs.
+Hashing large daily files adds startup time. Archive and retain these files
+with the results. Reproduction requires the same input files, source, package
+versions, GPU type and execution settings; cross-platform bitwise identity is
+not promised. One seed provides a repeatable comparison, not an estimate of
+variation across random initializations.
 
 Evaluate a checkpoint on days with raw SONIC data and prepared aircraft CSVs:
 

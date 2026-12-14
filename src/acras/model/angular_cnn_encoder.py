@@ -19,11 +19,17 @@ class AngularConvBlock(nn.Module):
         self.activation = nn.ReLU()
 
     def forward(self, inputs):
-        x = F.pad(
-            inputs,
-            (self.angle_padding, self.angle_padding, 0, 0),
-            mode="circular" if self.circular else "replicate",
-        )
+        p = self.angle_padding
+        if p:
+            left = inputs[..., -p:] if self.circular else inputs[..., :1].expand(
+                *inputs.shape[:-1], p
+            )
+            right = inputs[..., :p] if self.circular else inputs[..., -1:].expand(
+                *inputs.shape[:-1], p
+            )
+            x = torch.cat((left, inputs, right), dim=-1)
+        else:
+            x = inputs
         x = F.pad(x, (0, 0, self.time_padding, self.time_padding))
         return self.activation(self.conv(x))
 
@@ -73,6 +79,10 @@ class AngularCNNEncoder(nn.Module):
         if profile.ndim != 3 or profile.shape[-1] != self.bins:
             raise ValueError(f"Expected (B, time, {self.bins}) angular profile")
         x = self.blocks(profile.unsqueeze(1))  # (B, channels, time, angle)
-        x = F.adaptive_avg_pool2d(x, (profile.shape[1], self.pooled_bins))
+        # Explicit means avoid CUDA adaptive-pooling backward nondeterminism.
+        x = torch.stack(
+            [region.mean(-1) for region in x.tensor_split(self.pooled_bins, dim=-1)],
+            dim=-1,
+        )
         x = x.permute(0, 2, 1, 3).flatten(start_dim=2)
         return self.projection(x)

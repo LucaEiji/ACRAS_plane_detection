@@ -25,6 +25,7 @@ training:
   balance_classes: true  # Positive-class weight fitted on training labels only.
   threshold: 0.5
   seed: 42
+  deterministic: false  # Enable strict deterministic kernels for reproducible runs.
   device: auto  # CUDA, then Apple MPS, otherwise CPU.
   evaluate_test: true  # Set false while comparing configurations.
 

@@ -4,6 +4,7 @@ Use day-based splits and statistics fitted only on training data.
 """
 
 import json
+import os
 import random
 from collections.abc import Mapping
 from pathlib import Path
@@ -155,6 +156,7 @@ def train_model(
     balance_classes=True,
     threshold=0.5,
     seed=42,
+    deterministic=False,
     device="auto",
     model_config=None,
     model_class="acras.model.jet_detector.AirplaneCNN",
@@ -194,6 +196,13 @@ def train_model(
         elif torch.backends.mps.is_available():
             device = "mps"
 
+    if deterministic:
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(deterministic)
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = deterministic
+    random.seed(seed)
+    np.random.seed(seed)
     torch.manual_seed(seed)
     rng = random.Random(seed)
     generator = torch.Generator().manual_seed(seed)
