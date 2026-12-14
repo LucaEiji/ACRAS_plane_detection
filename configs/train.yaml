@@ -1,8 +1,8 @@
 defaults:
   - model: airplane_cnn
   - _self_
-  - experiments: null
   - augmentation: null
+  - experiments: null
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
 

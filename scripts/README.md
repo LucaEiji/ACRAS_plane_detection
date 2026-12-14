@@ -112,6 +112,29 @@ with a binary `label` column and day-based splits are still required.
 
 ## Replay evaluation
 
+### CNN–GRU with angular summaries
+
+Select `experiments=angular_summaries` with `scripts/train.py` or
+`scripts/train_kuma.sbatch`, supplying explicit train/validation dates. The
+preset selects `SummaryCNNGRU`, the three LF input columns, the separate
+`scitas_windows_lf_angles` dataset directory, and circular DOA augmentation.
+For an augmentation-free comparison use `training.train_transform=null`.
+
+The existing LF encoder produces 128 features per second. Separate angular
+summary encoders produce 16 DOA and 16 elevation features; a linear projection
+and ReLU combine them into 128 features before the shared GRU and classifier.
+Both profiles contribute mean, standard deviation, peak-minus-mean, concentration,
+and normalized entropy. DOA concentration is circular and uses no absolute angle.
+Elevation also contributes a centroid and spread on relative bin positions.
+Shape weights are normalized contrast above each profile's minimum, not physical
+energy or calibrated probabilities. Flat profiles use uniform weights, avoiding
+undefined concentration or entropy. The circular DOA summaries are shift
+invariant, so rolling the DOA does not change this model's descriptors; the
+augmentation option is retained for comparison with the upcoming angular CNN.
+
+Replay inference still accepts LF-only inputs; use the regular held-out
+`scripts/evaluate.py` entry point for this multimodal model.
+
 Evaluate a checkpoint on days with raw SONIC data and prepared aircraft CSVs:
 
 ```bash
