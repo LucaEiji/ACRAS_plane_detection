@@ -66,6 +66,22 @@ run writes `best.pt`, `history.csv`, `validation_metrics.json`,
 to compare decision thresholds without rerunning inference. The trainer does
 not resume an interrupted run.
 
+To compare `airplane_cnn`, `cnn_gru`, and `cnn` at learning rates `0.0001`,
+`0.0003`, and `0.001`, submit the validation-only array from the repository root:
+
+```bash
+sbatch scripts/train_sweep_kuma.sbatch
+```
+
+This uses `experiments=splits` and creates nine separate runs under
+`outputs/training/sweep-<array-job-id>-<task-id>/`. Before the `cnn` tasks can
+run, pull its implementation and add `configs/model/cnn.yaml` with the correct
+`_target_` and any required constructor settings. Ensure the split preset and
+all prepared datasets are present on Kuma. Override settings after the script
+name as needed, for example `training.epochs=10` or `dataset_dir=...`; model,
+learning rate, device, output path and validation-only mode are set by the array.
+The default resource request is 1 hour 30 minutes per task; adjust it if needed.
+
 After selecting a checkpoint and threshold using validation data, evaluate on
 held-out dates in a separate Kuma job:
 

@@ -49,6 +49,6 @@ class InferenceDataset(Dataset):
             for i in range(self.window_seconds)
         ])
         spectrum = (spectrum - self.mean) / self.std
-        window = torch.from_numpy(np.ascontiguousarray(spectrum.T))
+        window = torch.from_numpy(np.ascontiguousarray(spectrum))
         end = start + timedelta(seconds=self.window_seconds)
         return window, station_id, end.isoformat()

@@ -13,12 +13,15 @@ class SpectrogramCNN(nn.Module):
         dropout: float = 0.3,
         *,
         batch_norm: bool = False,
+        time_bins: int = 30,
     ):
         super().__init__()
         if not channels or any(channel <= 0 for channel in channels):
             raise ValueError("channels must contain positive integers")
         if not 0 <= dropout < 1:
             raise ValueError("dropout must be in [0, 1)")
+        if time_bins <= 0:
+            raise ValueError("time_bins must be positive")
 
         layers = []
         in_channels = 1
@@ -34,15 +37,17 @@ class SpectrogramCNN(nn.Module):
         self.classifier = nn.Sequential(nn.Dropout(dropout), nn.Linear(in_channels, 1))
 
     def forward(self, inputs: torch.Tensor) -> torch.Tensor:
-        """Accept tensors shaped (batch, 1, time, frequency), returning logits."""
+        """Accept (batch, time, frequency) or (batch, 1, time, frequency)."""
+        if inputs.ndim == 3:
+            inputs = inputs.unsqueeze(1)
         return self.classifier(self.features(inputs)).squeeze(1)
 
 
 class SpectrogramCNNV2(SpectrogramCNN):
     """Two convolutional blocks with batch normalization before activation."""
 
-    def __init__(self, dropout: float = 0.3):
-        super().__init__((32, 64), dropout, batch_norm=True)
+    def __init__(self, dropout: float = 0.3, *, time_bins: int = 30):
+        super().__init__((32, 64), dropout, batch_norm=True, time_bins=time_bins)
 
 
 def build_model(
