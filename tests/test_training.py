@@ -31,7 +31,8 @@ def daily_files(tmp_path):
         )
         pl.DataFrame(
             {
-                "lf_spectrogram": values.tolist(), "label": [0, 1],
+                "lf_spectrogram": values.tolist(),
+                "label": [0, 1],
                 "station_id": [100000000, 100000050],
                 "window_start": [f"{day}T00:00:00Z", f"{day}T00:00:30Z"],
             }
@@ -98,7 +99,8 @@ def test_cnn_gru_trains_and_restores_checkpoint(tmp_path):
         )
         pl.DataFrame(
             {
-                "lf_spectrogram": spectra.tolist(), "label": [0, 1],
+                "lf_spectrogram": spectra.tolist(),
+                "label": [0, 1],
                 "station_id": [100000000, 100000050],
                 "window_start": [f"{day}T00:00:00Z", f"{day}T00:00:30Z"],
             }
@@ -141,8 +143,14 @@ def test_validation_only_saves_scores_without_reading_test(daily_files, tmp_path
     torch.set_num_threads(1)
     try:
         metrics = train_model(
-            [daily_files[0]], [daily_files[1]], [missing_test], output,
-            time_bins=2, batch_size=2, epochs=1, device="cpu",
+            [daily_files[0]],
+            [daily_files[1]],
+            [missing_test],
+            output,
+            time_bins=2,
+            batch_size=2,
+            epochs=1,
+            device="cpu",
             evaluate_test=False,
         )
     finally:
@@ -173,9 +181,7 @@ def test_checkpoint_loader_restores_parameterized_architecture(tmp_path):
     assert restored.gru.num_layers == 2
     assert restored.encoder.block3[0].kernel_size == (5, 3)
     assert not restored.training
-    torch.testing.assert_close(
-        restored.gru.weight_ih_l1, model.gru.weight_ih_l1
-    )
+    torch.testing.assert_close(restored.gru.weight_ih_l1, model.gru.weight_ih_l1)
     assert checkpoint["model_config"] == model_config
 
 
@@ -247,9 +253,12 @@ def test_hydra_composes_experiment_overrides():
         cfg = compose(
             config_name="train",
             overrides=[
-                "model=cnn_gru", "model.encoder_time_kernels=[5,5,5]",
-                "model.gru_num_layers=2", "training.learning_rate=0.0003",
-                "training.balance_classes=false", "training.evaluate_test=false",
+                "model=cnn_gru",
+                "model.encoder_time_kernels=[5,5,5]",
+                "model.gru_num_layers=2",
+                "training.learning_rate=0.0003",
+                "training.balance_classes=false",
+                "training.evaluate_test=false",
             ],
         )
     assert cfg.model.encoder_time_kernels == [5, 5, 5]
@@ -259,24 +268,30 @@ def test_hydra_composes_experiment_overrides():
     assert cfg.training.evaluate_test is False
 
 
-def test_final_evaluation_rejects_used_dates_and_saves_metrics(
-    daily_files, tmp_path
-):
+def test_final_evaluation_rejects_used_dates_and_saves_metrics(daily_files, tmp_path):
     output = tmp_path / "training_run"
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
     try:
         train_model(
-            [daily_files[0]], [daily_files[1]], [], output,
-            time_bins=2, batch_size=2, epochs=1, device="cpu",
+            [daily_files[0]],
+            [daily_files[1]],
+            [],
+            output,
+            time_bins=2,
+            batch_size=2,
+            epochs=1,
+            device="cpu",
             evaluate_test=False,
         )
         OmegaConf.save(
-            OmegaConf.create({
-                "train_dates": [daily_files[0].stem],
-                "val_dates": [daily_files[1].stem],
-                "dataset_dir": str(tmp_path),
-            }),
+            OmegaConf.create(
+                {
+                    "train_dates": [daily_files[0].stem],
+                    "val_dates": [daily_files[1].stem],
+                    "dataset_dir": str(tmp_path),
+                }
+            ),
             output / "config.yaml",
         )
         script = import_module("scripts.evaluate")
@@ -304,3 +319,17 @@ def test_final_evaluation_rejects_used_dates_and_saves_metrics(
         torch.set_num_threads(threads)
     metrics = json.loads((tmp_path / "evaluation/metrics.json").read_text())
     assert metrics["count"] == 2
+    predictions = pl.read_parquet(tmp_path / "evaluation/test_predictions.parquet")
+    assert predictions["label"].to_list() == [0, 1]
+    assert predictions["day"].to_list() == [daily_files[2].stem] * 2
+    assert "auroc" in metrics
+    assert "at_threshold_0_5" in metrics
+
+
+def test_final_evaluation_selects_threshold_from_validation_predictions(tmp_path):
+    script = import_module("scripts.evaluate")
+    file = tmp_path / "validation_predictions.parquet"
+    pl.DataFrame({"label": [1, 1, 0, 0], "score": [0.9, 0.4, 0.3, 0.1]}).write_parquet(
+        file
+    )
+    assert script.validation_f1_threshold(file) == pytest.approx(0.4)
