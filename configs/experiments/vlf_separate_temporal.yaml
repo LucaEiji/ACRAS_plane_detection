@@ -1,0 +1,5 @@
+# @package _global_
+
+defaults:
+  - vlf_per_second
+  - override /model: vlf_separate_gru

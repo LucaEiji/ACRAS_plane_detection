@@ -30,12 +30,13 @@ def test_encoder_preserves_seconds_and_frequency_regions():
         ["model.angular_time_kernel=5"],
     ],
 )
-def test_hydra_candidates_propagate_gradients_to_all_inputs(overrides):
+@pytest.mark.parametrize("experiment", ["vlf_per_second", "vlf_separate_temporal"])
+def test_hydra_candidates_propagate_gradients_to_all_inputs(overrides, experiment):
     with initialize_config_dir(
         version_base=None, config_dir=str(PROJECT_ROOT / "configs")
     ):
         cfg = compose(
-            config_name="train", overrides=["experiments=vlf_per_second", *overrides]
+            config_name="train", overrides=[f"experiments={experiment}", *overrides]
         )
     model = instantiate(cfg.model)
     inputs = {
@@ -49,9 +50,17 @@ def test_hydra_candidates_propagate_gradients_to_all_inputs(overrides):
     assert model.gru.input_size == 128
     logits.sum().backward()
     assert all(x.grad is not None and x.grad.abs().sum() > 0 for x in inputs.values())
+    if experiment == "vlf_separate_temporal":
+        assert model.vlf_gru.input_size == 32
+        assert model.vlf_gru.hidden_size == 64
+        assert model.classifier[0].in_features == 192
+        assert not hasattr(model, "vlf_fusion")
+        assert model.vlf_gru.weight_hh_l0.grad is not None
+        assert model.gru.weight_hh_l0.grad is not None
 
 
-def test_four_feature_training_and_checkpoint_reload(tmp_path):
+@pytest.mark.parametrize("experiment", ["vlf_per_second", "vlf_separate_temporal"])
+def test_four_feature_training_and_checkpoint_reload(tmp_path, experiment):
     features = ["lf_spectrogram", "lf_azimuth", "lf_elevation", "vlf_spectrogram"]
     files = []
     for day in ["2026-01-16", "2026-01-17"]:
@@ -72,7 +81,7 @@ def test_four_feature_training_and_checkpoint_reload(tmp_path):
     with initialize_config_dir(
         version_base=None, config_dir=str(PROJECT_ROOT / "configs")
     ):
-        cfg = compose(config_name="train", overrides=["experiments=vlf_per_second"])
+        cfg = compose(config_name="train", overrides=[f"experiments={experiment}"])
     output = tmp_path / "run"
     metrics = train_model(
         [files[0]],

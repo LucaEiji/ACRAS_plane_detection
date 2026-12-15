@@ -193,8 +193,24 @@ sbatch scripts/train_kuma.sbatch experiments=vlf_per_second \
 The batch script's default time limit is still 30 minutes; specify an appropriate
 `sbatch --time=...` override for a full run. Configure VLF channels, kernels and
 projection via `model.vlf_channels`, `model.vlf_time_kernels`,
-`model.vlf_frequency_kernels` and `model.vlf_embedding_size`. Separate temporal
-encoders are not implemented yet. Replay inference remains LF-only.
+`model.vlf_frequency_kernels` and `model.vlf_embedding_size`.
+
+### VLF fusion after separate GRUs
+
+`experiments=vlf_separate_temporal` selects `VLFSeparateGRU` with the same
+dataset, CNN encoders, split/training settings and normalization as
+`vlf_per_second`. The LF/angular sequence enters the existing 128-input,
+128-hidden GRU. VLF enters a separate 32-input, 64-hidden GRU with one layer.
+Their final states are concatenated into 192 features, followed by
+Linear(192,32)/ReLU/Linear(32,1). The final binary loss trains both branches
+jointly; no branch-specific detection heads or fusion rules are used.
+
+Configure `model.vlf_hidden_size`, `model.vlf_gru_num_layers`, and
+`model.classifier_hidden_size` independently. Angular settings accept the same
+overrides as the first method. The existing model-class checkpoint metadata
+restores the appropriate fusion architecture. These methods have different
+parameter counts, so comparisons are not capacity matched.
+Replay inference remains LF-only for both methods.
 
 ### Reproducible angular-feature comparison on Kuma
 

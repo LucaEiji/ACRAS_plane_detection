@@ -1,0 +1,8 @@
+defaults:
+  - vlf_cnn_gru
+  - _self_
+
+_target_: acras.model.vlf_cnn_gru.VLFSeparateGRU
+vlf_hidden_size: 64
+vlf_gru_num_layers: 1
+classifier_hidden_size: 32
