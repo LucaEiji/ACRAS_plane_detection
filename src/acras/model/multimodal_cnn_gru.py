@@ -21,11 +21,14 @@ class MultimodalCNNGRU(TemporalWindowClassifier):
             nn.Linear(128 + 2 * angular_embedding_size, 128), nn.ReLU()
         )
 
-    def forward(self, inputs):
+    def encode_sequence(self, inputs):
+        """Return aligned LF/angular features shaped (B, 30 time, 128)."""
         lf = self.encoder(inputs["lf"])
         azimuth = self.azimuth_encoder(inputs["azimuth"])
         elevation = self.elevation_encoder(inputs["elevation"])
         if azimuth.shape[:2] != lf.shape[:2] or elevation.shape[:2] != lf.shape[:2]:
             raise ValueError("All modalities must share batch and time axes")
-        fused = self.fusion(torch.cat((lf, azimuth, elevation), dim=-1))
-        return self.classify_sequence(fused)
+        return self.fusion(torch.cat((lf, azimuth, elevation), dim=-1))
+
+    def forward(self, inputs):
+        return self.classify_sequence(self.encode_sequence(inputs))

@@ -168,6 +168,34 @@ and `model.angular_embedding_size` through Hydra. Compare models with identical
 day splits and training settings. Both reuse the existing LF encoder and the
 same multimodal fusion and temporal classification code.
 
+### VLF fusion before the GRU
+
+`experiments=vlf_per_second` selects `VLFCNNGRU` and the four-feature Parquet
+dataset (`scitas_windows_lf_angles_vlf`). The existing LF/angular branch returns
+128 features per second. `VLFEncoder` uses three Conv/BatchNorm/ReLU blocks,
+channels `[16,32,32]`, time kernels `[3,3,3]`, frequency kernels `[7,5,3]`, and
+frequency-only pooling `[2,2,2]`. VLF frequency widths are 200 -> 100 -> 50 -> 25.
+Its projection returns 32 features per second. Concatenation and a
+Linear(160,128)/ReLU layer feed the existing 128-input GRU and classifier.
+Each modality uses its own training-fitted normalization; VLF DOA/elevation
+are excluded. The preset inherits the fixed splits, seed and deterministic
+settings of `angular_comparison`; weighting and angular CNN settings remain
+explicit overrides.
+
+```bash
+# D, unweighted; B uses azimuth_kernel=7/elevation_kernel=5 with default pooling
+# and time kernel; A uses angular_time_kernel=5 with default average pooling.
+sbatch scripts/train_kuma.sbatch experiments=vlf_per_second \
+  model.angular_time_kernel=5 model.angular_pooling=average_max \
+  training.balance_classes=false
+```
+
+The batch script's default time limit is still 30 minutes; specify an appropriate
+`sbatch --time=...` override for a full run. Configure VLF channels, kernels and
+projection via `model.vlf_channels`, `model.vlf_time_kernels`,
+`model.vlf_frequency_kernels` and `model.vlf_embedding_size`. Separate temporal
+encoders are not implemented yet. Replay inference remains LF-only.
+
 ### Reproducible angular-feature comparison on Kuma
 
 For the expanded CNN comparison plus peak-enriched summaries, use

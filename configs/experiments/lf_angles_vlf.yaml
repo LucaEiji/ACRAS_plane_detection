@@ -1,0 +1,5 @@
+# @package _global_
+
+# Preserve LF inputs and add only VLF spectra, without VLF direction arrays.
+features: [lf_spectrogram, lf_azimuth, lf_elevation, vlf_spectrogram]
+output_dir: data/processed/scitas_windows_lf_angles_vlf

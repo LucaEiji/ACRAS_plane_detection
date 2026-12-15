@@ -1,4 +1,4 @@
-"""Frequency-compressing CNN encoder for LF spectrogram sequences."""
+"""Frequency-compressing CNN encoders for LF and VLF spectrogram sequences."""
 
 from collections.abc import Sequence
 
@@ -61,3 +61,73 @@ class LFEncoder(nn.Module):
         x = self.block3(x)  # (B, 64, 30, 25)
         x = x.permute(0, 2, 1, 3).flatten(start_dim=2)
         return self.projection(x)  # (B, 30, 128)
+
+
+class VLFEncoder(nn.Module):
+    """Map (B, 30 time, 200 frequency) to (B, 30 time, embedding_size).
+
+    Three Conv/BatchNorm/ReLU blocks follow the LF encoder's convention.
+    Pooling reduces frequency by 2 per block (200 -> 100 -> 50 -> 25),
+    preserving more of the finer VLF frequency grid. Time is never pooled.
+    The final projection retains coarse frequency positions before compression.
+    """
+
+    def __init__(
+        self,
+        channels=(16, 32, 32),
+        time_kernels=(3, 3, 3),
+        frequency_kernels=(7, 5, 3),
+        embedding_size=32,
+    ):
+        super().__init__()
+        for name, values in (
+            ("channels", channels),
+            ("time_kernels", time_kernels),
+            ("frequency_kernels", frequency_kernels),
+        ):
+            if (
+                not isinstance(values, Sequence)
+                or len(values) != 3
+                or any(
+                    not isinstance(v, int) or isinstance(v, bool) or v < 1
+                    for v in values
+                )
+            ):
+                raise ValueError(f"{name} must contain three positive integers")
+        if any(k % 2 == 0 for k in (*time_kernels, *frequency_kernels)):
+            raise ValueError("Use odd convolution kernel sizes")
+        if (
+            not isinstance(embedding_size, int)
+            or isinstance(embedding_size, bool)
+            or embedding_size < 1
+        ):
+            raise ValueError("embedding_size must be a positive integer")
+        self.embedding_size = embedding_size
+        blocks = []
+        previous = 1
+        for width, time_kernel, frequency_kernel in zip(
+            channels, time_kernels, frequency_kernels
+        ):
+            blocks.append(
+                nn.Sequential(
+                    nn.Conv2d(
+                        previous,
+                        width,
+                        (time_kernel, frequency_kernel),
+                        padding=(time_kernel // 2, frequency_kernel // 2),
+                    ),
+                    nn.BatchNorm2d(width),
+                    nn.ReLU(),
+                    nn.MaxPool2d((1, 2)),
+                )
+            )
+            previous = width
+        self.blocks = nn.Sequential(*blocks)
+        self.projection = nn.Linear(channels[-1] * 25, embedding_size)
+
+    def forward(self, vlf: torch.Tensor):
+        if vlf.ndim != 3 or vlf.shape[1:] != (30, 200):
+            raise ValueError("VLF must have shape (B, 30, 200)")
+        x = self.blocks(vlf.unsqueeze(1))  # (B, channels, time, frequency)
+        x = x.permute(0, 2, 1, 3).flatten(start_dim=2)
+        return self.projection(x)

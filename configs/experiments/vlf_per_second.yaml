@@ -1,0 +1,9 @@
+# @package _global_
+
+defaults:
+  - angular_comparison
+  - override /model: vlf_cnn_gru
+
+dataset_dir: data/processed/scitas_windows_lf_angles_vlf/30s_stride30s_J_5000m_label6s_complete
+training:
+  dataset_features: [lf_spectrogram, lf_azimuth, lf_elevation, vlf_spectrogram]
