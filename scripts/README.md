@@ -212,6 +212,23 @@ restores the appropriate fusion architecture. These methods have different
 parameter counts, so comparisons are not capacity matched.
 Replay inference remains LF-only for both methods.
 
+Submit both VLF methods with the three retained angular CNN configurations in
+one array using `sbatch --exclude=kl020 scripts/train_vlf_kuma.sbatch`.
+Tasks 0/1/2 use per-second fusion with D unweighted / B unweighted / A weighted;
+tasks 3/4/5 use separate GRUs with the same three configurations. All inherit
+learning rate 0.0003, seed 42, deterministic algorithms, 20 epochs, batch size 32,
+the 25 training days, and validation days January 17 and March 23. Test evaluation
+is disabled. Each task requests one L40S, 4 CPUs, 16 GB RAM and three hours.
+The larger VLF models have not yet been timed on Kuma, so watch early epoch
+timings against this limit. The trainer does not resume interrupted runs.
+
+Outputs are `outputs/training/vlf-ARRAYID-TASK/`, including source/environment
+provenance and data hashes. Logs are `slurm-acras-vlf-ARRAYID_TASK.out`.
+Sync source/configs/tests and the four-feature dataset before submission. Keep
+the code, dataset, and software fixed until all six tasks finish. Reproduction
+requires matching hardware/software as well as the same seed and inputs; the
+single-seed comparison does not estimate variation across initializations.
+
 ### Reproducible angular-feature comparison on Kuma
 
 For the expanded CNN comparison plus peak-enriched summaries, use
