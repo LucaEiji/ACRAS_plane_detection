@@ -321,16 +321,65 @@ Settings are in `configs/evaluate_replay.yaml` and can be overridden with `key=v
 | `aircraft_dir` | `data/interim/aircraft_observations` | Prepared daily aircraft CSVs |
 | `engines_to_track` | `[J]` | Engine types considered positive |
 | `device`, `batch_size` | `auto`, `32` | Inference device and batch size |
-| `threshold` | `0.5` | Score threshold for a detection |
+| `threshold` | `null` | Explicit detection threshold; otherwise use the checkpoint |
+| `threshold_source` | `checkpoint` | Use the checkpoint threshold or `validation_f1` |
 | `radius_m` | `5000` | Distance threshold for tracked aircraft |
 | `false_positive_radius_m` | `null` | Optional exclusion radius; `null` uses `radius_m` |
 | `gap_seconds` | `[0,1,2]` | Causal score tolerances in seconds |
 | `save_plots` | `true` | Save evaluation plots |
+| `save_predictions` | `true` | Save one per-second prediction Parquet per completed day |
 | `output_dir` | `outputs/replay_evaluation/<timestamp>` | Directory for results and configuration |
 
+The script restores the exact model architecture, selected features and training
+normalization from the checkpoint. It supports LF-only, LF/angular and both VLF
+fusion models, without inference augmentation. No overlapping Parquet dataset
+needs to be built: complete 30-second windows are assembled from raw SONIC data
+at one-second intervals. A missing or invalid second in any selected feature
+invalidates that window.
+
 The script saves `results.json`, the resolved `config.yaml` and, when enabled,
-figures. Select the threshold and tolerances on validation days before evaluating
-held-out test days.
+figures and `predictions/<day>.parquet`. Prediction files contain station, window
+start/end, raw score, six-second presence label, other-aircraft presence and the
+boundary-exclusion flag. Each day's predictions are saved when that day finishes;
+aggregate results and figures are saved after all days finish. All timestamps
+are UTC. Labels cover the final six seconds, excluding the window end.
+
+Select the threshold and tolerances on validation days before evaluating held-out
+test days. `threshold_source=validation_f1` reads the saved
+`validation_predictions.parquet` beside the checkpoint; it never tunes on replay
+labels. This threshold was selected on non-overlapping validation windows, so its
+optimality on one-second-stride windows is not assumed. `gap_seconds=[0,1,2]`
+compares raw detections with a causal maximum over the current and preceding one
+or two scores; it does not change the window stride.
+
+For Kuma, upload the raw held-out day directories and their prepared aircraft
+CSVs, in addition to the model run directory. Processed training windows alone
+are insufficient. For example, from your Mac:
+
+```bash
+rsync -avP data/raw/validation/ \
+  reiter@kuma.hpc.epfl.ch:~/ACRAS/data/raw/validation/
+rsync -avP data/interim/scitas_aircraft_angles/ \
+  reiter@kuma.hpc.epfl.ch:~/ACRAS/data/interim/scitas_aircraft_angles/
+```
+
+After syncing the code, submit from `~/ACRAS` on Kuma:
+
+```bash
+sbatch --exclude=kl020 scripts/evaluate_replay_kuma.sbatch \
+  checkpoint=outputs/training/vlf-5339085-4/best.pt \
+  'eval_days=[2026-01-18,2026-09-21]' \
+  raw_dir=data/raw/validation \
+  aircraft_dir=data/interim/scitas_aircraft_angles \
+  threshold_source=validation_f1
+```
+
+Change `checkpoint` to select a baseline or another VLF model. The script requests
+one GPU, 32 GB RAM and a four-hour limit, which can be overridden using
+`sbatch --time=...`. Full-day replay includes dense aircraft interpolation as
+well as inference; its runtime has not yet been benchmarked for these models.
+Watch progress with `tail -f slurm-acras-replay-<JOBID>.out`. Outputs are written to
+`outputs/replay_evaluation/kuma-<JOBID>/`. The script does not submit training jobs.
 
 ## Download ACRAS data
 

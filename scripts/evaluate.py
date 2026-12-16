@@ -3,7 +3,6 @@
 import json
 
 import hydra
-import numpy as np
 import polars as pl
 import torch
 from hydra.utils import get_class
@@ -12,7 +11,7 @@ from sklearn.metrics import roc_auc_score
 from torch import nn
 from torch.utils.data import DataLoader
 
-from acras.checkpoints import load_checkpoint
+from acras.checkpoints import load_checkpoint, resolve_threshold
 from acras.paths import PROJECT_ROOT
 from acras.training import classification_metrics, run_epoch
 
@@ -24,20 +23,6 @@ def dataset_class_from_checkpoint(path):
     if path == LEGACY_LF_DATASET:
         path = "acras.data.sonic_feature_dataset.SonicFeatureDataset"
     return get_class(path)
-
-
-def validation_f1_threshold(file):
-    """Select a threshold exclusively from saved validation predictions."""
-    data = pl.read_parquet(file, columns=["label", "score"])
-    scores, labels = data["score"].to_numpy(), data["label"].to_numpy()
-    if set(labels) != {0, 1} or not np.isfinite(scores).all():
-        raise ValueError("Threshold selection needs finite scores and both classes")
-    order = np.argsort(-scores, kind="stable")
-    scores, labels = scores[order], labels[order]
-    ends = np.flatnonzero(np.r_[scores[1:] != scores[:-1], True])
-    tp = np.cumsum(labels)[ends]
-    f1 = 2 * tp / (ends + 1 + labels.sum())
-    return float(scores[ends[np.argmax(f1)]])
 
 
 @hydra.main(version_base=None, config_path="../configs", config_name="evaluate")
@@ -60,17 +45,9 @@ def main(cfg: DictConfig) -> None:
             else ("mps" if torch.backends.mps.is_available() else "cpu")
         )
     model, checkpoint = load_checkpoint(checkpoint_file, device)
-    threshold = checkpoint["threshold"] if cfg.threshold is None else cfg.threshold
-    if cfg.threshold_source not in ("checkpoint", "validation_f1"):
-        raise ValueError("threshold_source must be checkpoint or validation_f1")
-    if cfg.threshold_source == "validation_f1":
-        if cfg.threshold is not None:
-            raise ValueError("Specify threshold or validation selection, not both")
-        threshold = validation_f1_threshold(
-            checkpoint_file.parent / "validation_predictions.parquet"
-        )
-    if not 0 < threshold < 1:
-        raise ValueError("threshold must be between 0 and 1")
+    threshold = resolve_threshold(
+        checkpoint_file, checkpoint, cfg.threshold, cfg.threshold_source
+    )
     dataset_dir = PROJECT_ROOT / training_config.dataset_dir
     files = [dataset_dir / f"{day}.parquet" for day in cfg.test_dates]
     for file in files:

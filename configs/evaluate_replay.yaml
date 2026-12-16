@@ -8,6 +8,7 @@ checkpoint: ???
 eval_days: ???
 output_dir: outputs/replay_evaluation/${now:%Y-%m-%d_%H-%M-%S}
 save_plots: true
+save_predictions: true
 
 raw_dir: data/raw
 raw_suffix: ""  # For example: _flights_sonic
@@ -15,7 +16,8 @@ aircraft_dir: data/interim/aircraft_observations
 engines_to_track: [J]
 device: auto  # CUDA, then Apple MPS, otherwise CPU.
 batch_size: 32
-threshold: 0.5
+threshold: null  # null uses the checkpoint threshold.
+threshold_source: checkpoint  # or validation_f1; never selected on replay labels.
 radius_m: 5000
 false_positive_radius_m: null  # null uses radius_m.
 gap_seconds: [0, 1, 2]

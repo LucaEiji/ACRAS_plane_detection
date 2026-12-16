@@ -327,9 +327,10 @@ def test_final_evaluation_rejects_used_dates_and_saves_metrics(daily_files, tmp_
 
 
 def test_final_evaluation_selects_threshold_from_validation_predictions(tmp_path):
-    script = import_module("scripts.evaluate")
+    from acras.checkpoints import validation_f1_threshold
+
     file = tmp_path / "validation_predictions.parquet"
     pl.DataFrame({"label": [1, 1, 0, 0], "score": [0.9, 0.4, 0.3, 0.1]}).write_parquet(
         file
     )
-    assert script.validation_f1_threshold(file) == pytest.approx(0.4)
+    assert validation_f1_threshold(file) == pytest.approx(0.4)
