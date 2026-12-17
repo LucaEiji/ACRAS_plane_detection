@@ -1,0 +1,7 @@
+defaults:
+  - angular_cnn_gru
+  - _self_
+
+# D: longer temporal context plus mean/max pooling.
+angular_time_kernel: 5
+angular_pooling: average_max

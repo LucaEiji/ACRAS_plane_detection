@@ -1,6 +1,7 @@
 defaults:
   - model: airplane_cnn
   - _self_
+  - augmentation: null
   - experiments: null
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled
@@ -13,7 +14,9 @@ test_dates: []  # Required only when training.evaluate_test=true.
 output_dir: outputs/training/${now:%Y-%m-%d_%H-%M-%S}
 
 training:
-  dataset_class: acras.data.lf_spectrogram_dataset.LfSpectrogramDataset
+  dataset_class: acras.data.sonic_feature_dataset.SonicFeatureDataset
+  dataset_features: null  # Set to selected Parquet columns for multimodal data.
+  train_transform: null  # Select training-only augmentation through Hydra.
   time_bins: 30
   batch_size: 32
   epochs: 20
@@ -22,6 +25,7 @@ training:
   balance_classes: true  # Positive-class weight fitted on training labels only.
   threshold: 0.5
   seed: 42
+  deterministic: false  # Enable strict deterministic kernels for reproducible runs.
   device: auto  # CUDA, then Apple MPS, otherwise CPU.
   evaluate_test: true  # Set false while comparing configurations.
 

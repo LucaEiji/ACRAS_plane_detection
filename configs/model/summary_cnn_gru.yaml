@@ -1,0 +1,6 @@
+_target_: acras.model.summary_cnn_gru.SummaryCNNGRU
+encoder_time_kernels: [3, 3, 3]
+gru_num_layers: 1
+angular_embedding_size: 16
+include_peak_features: true
+peak_exclusion_bins: 3

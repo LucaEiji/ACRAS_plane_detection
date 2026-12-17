@@ -1,0 +1,5 @@
+# @package training.train_transform
+
+_target_: acras.data.transforms.RandomCircularAzimuthShift
+probability: 1.0
+seed: ${training.seed}

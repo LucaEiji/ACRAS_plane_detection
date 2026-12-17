@@ -5,11 +5,11 @@ from datetime import date
 import hydra
 from omegaconf import DictConfig
 
-from acras.data.window_dataset import create_window_dataset_multi_days
+from acras.data.window_dataset_builder import create_window_dataset_multi_days
 from acras.paths import PROJECT_ROOT
 
 
-@hydra.main(version_base=None, config_path="../configs", config_name="window_dataset")
+@hydra.main(version_base=None, config_path="../configs", config_name="window_creation")
 def main(cfg: DictConfig) -> None:
     days = [date.fromisoformat(str(day)) for day in cfg.dates]
     count = create_window_dataset_multi_days(

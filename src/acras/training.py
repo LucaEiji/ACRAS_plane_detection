@@ -1,10 +1,12 @@
-"""Train LF classifiers on (batch, time, frequency) spectrograms.
+"""Train window classifiers on day-based acoustic observations.
 
 Use day-based splits and statistics fitted only on training data.
 """
 
 import json
+import os
 import random
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -17,10 +19,13 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from acras.checkpoints import load_checkpoint
-from acras.data.lf_spectrogram_dataset import LfSpectrogramDataset
+from acras.data.sonic_feature_dataset import SonicFeatureDataset
 
 
-def check_inputs(splits, output_dir, time_bins, dataset_cls=LfSpectrogramDataset):
+def check_inputs(
+    splits, output_dir, time_bins, dataset_cls=SonicFeatureDataset,
+    dataset_init_kwargs=None,
+):
     """Check files, day-based splits, and training labels."""
     if not all(splits):
         raise ValueError("All splits must contain files")
@@ -46,8 +51,9 @@ def check_inputs(splits, output_dir, time_bins, dataset_cls=LfSpectrogramDataset
         if not file.is_file():
             raise FileNotFoundError(file)
 
+    dataset_init_kwargs = dataset_init_kwargs or {}
     for split in splits:
-        if len(dataset_cls(split, time_bins=time_bins)) == 0:
+        if len(dataset_cls(split, time_bins=time_bins, **dataset_init_kwargs)) == 0:
             raise ValueError("Every split must contain at least one window")
 
     labels = pl.concat(
@@ -87,11 +93,11 @@ def run_epoch(
     model.train(optimizer is not None)
     total_loss, targets, probabilities = 0.0, [], []
     with torch.set_grad_enabled(optimizer is not None):
-        for lf, labels in loader:
-            lf, labels = lf.to(device), labels.to(device)
+        for inputs, labels in loader:
+            inputs, labels = move_inputs_to_device(inputs, device), labels.to(device)
             if optimizer is not None:
                 optimizer.zero_grad(set_to_none=True)
-            logits = model(lf)
+            logits = model(inputs)
             loss = criterion(logits, labels)
             if not torch.isfinite(loss):
                 raise ValueError("Loss is not finite")
@@ -114,6 +120,28 @@ def run_epoch(
     return metrics
 
 
+def move_inputs_to_device(inputs, device):
+    """Move either a legacy tensor or a mapping of feature tensors."""
+    if isinstance(inputs, torch.Tensor):
+        return inputs.to(device)
+    if isinstance(inputs, Mapping):
+        return {
+            name: move_inputs_to_device(value, device)
+            for name, value in inputs.items()
+        }
+    raise TypeError(f"Unsupported model input type: {type(inputs).__name__}")
+
+
+def normalization_kwargs(fitted):
+    """Adapt a dataset's fitted statistics to its constructor arguments."""
+    if isinstance(fitted, tuple) and len(fitted) == 2:
+        mean, std = fitted
+        return {"mean": mean, "std": std}
+    if isinstance(fitted, Mapping):
+        return {"normalization": dict(fitted)}
+    raise TypeError("fit_normalization must return (mean, std) or a mapping")
+
+
 def train_model(
     train_files,
     val_files,
@@ -128,10 +156,13 @@ def train_model(
     balance_classes=True,
     threshold=0.5,
     seed=42,
+    deterministic=False,
     device="auto",
     model_config=None,
     model_class="acras.model.jet_detector.AirplaneCNN",
-    dataset_class="acras.data.lf_spectrogram_dataset.LfSpectrogramDataset",
+    dataset_class="acras.data.sonic_feature_dataset.SonicFeatureDataset",
+    dataset_features=None,
+    train_transform=None,
     evaluate_test=True,
 ):
     """Train, restore the best validation checkpoint, and optionally test once."""
@@ -150,7 +181,12 @@ def train_model(
     output_dir = Path(output_dir)
 
     dataset_cls = get_class(dataset_class)
-    negatives, positives = check_inputs(splits, output_dir, time_bins, dataset_cls)
+    dataset_init_kwargs = (
+        {"features": list(dataset_features)} if dataset_features is not None else {}
+    )
+    negatives, positives = check_inputs(
+        splits, output_dir, time_bins, dataset_cls, dataset_init_kwargs
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if device == "auto":
@@ -160,17 +196,33 @@ def train_model(
         elif torch.backends.mps.is_available():
             device = "mps"
 
+    if deterministic:
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(deterministic)
+    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = deterministic
+    random.seed(seed)
+    np.random.seed(seed)
     torch.manual_seed(seed)
     rng = random.Random(seed)
     generator = torch.Generator().manual_seed(seed)
+    augmentation = instantiate(train_transform) if train_transform is not None else None
 
     # Use training statistics to normalize every split.
-    train_data = dataset_cls(train_files, time_bins=time_bins)
-    mean, std = train_data.fit_normalization()
+    train_data = dataset_cls(
+        train_files, time_bins=time_bins, **dataset_init_kwargs
+    )
+    dataset_kwargs = {
+        **dataset_init_kwargs,
+        **normalization_kwargs(train_data.fit_normalization()),
+    }
     del train_data
 
-    def make_loader(files, shuffle=False):
-        data = dataset_cls(files, time_bins=time_bins, mean=mean, std=std)
+    def make_loader(files, shuffle=False, training=False):
+        transform_kwargs = {"transform": augmentation} if training else {}
+        data = dataset_cls(
+            files, time_bins=time_bins, **dataset_kwargs, **transform_kwargs
+        )
         return DataLoader(
             data,
             batch_size=batch_size,
@@ -208,7 +260,7 @@ def train_model(
         # Shuffle days, then shuffle windows within each day.
         loss_sum, count = 0.0, 0
         for file in rng.sample(train_files, len(train_files)):
-            loader = make_loader([file], shuffle=True)
+            loader = make_loader([file], shuffle=True, training=True)
             if len(loader):
                 training = run_epoch(
                     model, loader, criterion, device, optimizer, threshold
@@ -237,22 +289,21 @@ def train_model(
 
         if validation["loss"] < best_loss:
             best_loss = validation["loss"]
-            torch.save(
-                {
-                    "model_state_dict": model.state_dict(),
-                    "model_config": resolved_model,
-                    "model_class": resolved_model["_target_"],
-                    "dataset_class": dataset_class,
-                    "time_bins": time_bins,
-                    "mean": mean,
-                    "std": std,
-                    "threshold": threshold,
-                    "pos_weight": pos_weight,
-                    "epoch": epoch,
-                    "val_loss": best_loss,
-                },
-                checkpoint_file,
-            )
+            checkpoint = {
+                "model_state_dict": model.state_dict(),
+                "model_config": resolved_model,
+                "model_class": resolved_model["_target_"],
+                "dataset_class": dataset_class,
+                "dataset_kwargs": dataset_kwargs,
+                "time_bins": time_bins,
+                "threshold": threshold,
+                "pos_weight": pos_weight,
+                "epoch": epoch,
+                "val_loss": best_loss,
+            }
+            if "mean" in dataset_kwargs:
+                checkpoint.update(dataset_kwargs)
+            torch.save(checkpoint, checkpoint_file)
 
     model, _ = load_checkpoint(checkpoint_file, device)
     validation_metrics, targets, probabilities = run_epoch(

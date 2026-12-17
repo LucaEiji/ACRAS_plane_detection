@@ -1,0 +1,9 @@
+# @package _global_
+
+defaults:
+  - override /model: summary_cnn_gru
+  - override /augmentation: random_azimuth_shift
+
+dataset_dir: data/processed/scitas_windows_lf_angles/30s_stride30s_J_5000m_label6s_complete
+training:
+  dataset_features: [lf_spectrogram, lf_azimuth, lf_elevation]

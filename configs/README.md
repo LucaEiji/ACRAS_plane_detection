@@ -2,7 +2,8 @@
 
 - `download_acras.yaml`: Selected dates, stations, and channels to download.
 - `prepare_aircraft_observations.yaml`: Aircraft observation preparation.
-- `window_dataset.yaml`: Window size, stride, features, and labeling settings.
+- `window_creation.yaml`: Window size, stride, features, and labeling settings.
+- `augmentation/random_azimuth_shift.yaml`: Training-only circular azimuth shifts.
 - `train.yaml`: Training settings with a selectable `model` config group.
 - `evaluate.yaml`: Final held-out evaluation of a selected checkpoint.
 

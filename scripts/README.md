@@ -104,13 +104,143 @@ shaped `(B,)`. The dataset and training loop stay unchanged.
 
 Select a dataset implementation in the same way with
 `training.dataset_class=acras.data.my_dataset.MyDataset`. The default is
-`acras.data.lf_spectrogram_dataset.LfSpectrogramDataset`.
+`acras.data.sonic_feature_dataset.SonicFeatureDataset`.
 Its constructor must accept `files`, `time_bins`, `mean`, and `std`; it must
 provide `fit_normalization()` returning `(mean, std)` and yield `(inputs, label)`
 tensors. Normalization is fitted on training files only. Daily Parquet files
 with a binary `label` column and day-based splits are still required.
 
 ## Replay evaluation
+
+### CNN–GRU with angular summaries
+
+Select `experiments=angular_summaries` with `scripts/train.py` or
+`scripts/train_kuma.sbatch`, supplying explicit train/validation dates. The
+preset selects `SummaryCNNGRU`, the three LF input columns, the separate
+`scitas_windows_lf_angles` dataset directory, and circular DOA augmentation.
+For an augmentation-free comparison use `training.train_transform=null`.
+
+The existing LF encoder produces 128 features per second. Separate angular
+summary encoders produce 16 DOA and 16 elevation features; a linear projection
+and ReLU combine them into 128 features before the shared GRU and classifier.
+Both profiles contribute mean, standard deviation, peak-minus-mean, concentration,
+and normalized entropy. DOA concentration is circular and uses no absolute angle.
+Elevation also contributes a centroid and spread on relative bin positions.
+Shape weights are normalized contrast above each profile's minimum, not physical
+energy or calibrated probabilities. Flat profiles use uniform weights, avoiding
+undefined concentration or entropy.
+
+The summary model config now enables `model.include_peak_features=true`, adding
+DOA peak cosine/sine and dominance, and elevation peak position and dominance.
+All descriptors are computed independently at each second; the GRU learns their
+evolution. Dominance is `(highest - second highest) / highest`, using response
+above the minimum. The second peak must be a distinct local maximum more than
+`model.peak_exclusion_bins=3` bins away. DOA distance wraps around; elevation
+endpoints are eligible. Flat-topped peaks use their descending edge; exact ties
+between separated peaks select the first index, with zero dominance indicating
+ambiguity. Flat profiles have zero peak position and dominance.
+
+DOA position changes under rotation, so whole-window random rotations now
+provide meaningful augmentation for the summary model. The previous descriptors
+remain invariant. Use `model.include_peak_features=false` to reproduce the older
+model. Python constructor defaults remain false so existing checkpoint configs
+restore their original projection dimensions; new Hydra runs enable the features.
+
+Replay inference still accepts LF-only inputs; use the regular held-out
+`scripts/evaluate.py` entry point for this multimodal model.
+
+### CNN–GRU with learned angular encoders
+
+Select `experiments=angular_cnn` for the same input features and fusion layout
+with learned angular CNNs. DOA uses channels `[16,32]` and kernels `(3,5)`;
+elevation uses `[8,16]` and `(3,3)`. Kernel axes are time and angle. Stride is
+one, keeping one output per second. DOA padding wraps angle, elevation repeats
+edge values, and time uses zero padding. DOA averages over angle after local
+temporal processing, while elevation retains three ordered angular regions.
+Both branches project to 16 features per second before the shared fusion and
+GRU. Whole-window DOA rotations leave the DOA embedding invariant up to floating
+point rounding, so augmentation is mathematically redundant for this default
+angular CNN architecture.
+
+Tune `model.azimuth_channels`, `model.elevation_channels`,
+`model.angular_time_kernel`, `model.azimuth_kernel`, `model.elevation_kernel`,
+and `model.angular_embedding_size` through Hydra. Compare models with identical
+day splits and training settings. Both reuse the existing LF encoder and the
+same multimodal fusion and temporal classification code.
+
+### Reproducible angular-feature comparison on Kuma
+
+For the expanded CNN comparison plus peak-enriched summaries, use
+`scripts/train_angles_variants_kuma.sbatch`. This is one array of 14 tasks:
+
+| Tasks (unweighted / weighted) | Model config | Change |
+| --- | --- | --- |
+| 0 / 1 | `angular_cnn_gru` | Fresh average-pooling reference |
+| 2 / 3 | `angular_cnn_temporal` | A: time kernel 5 |
+| 4 / 5 | `angular_cnn_wide` | B: DOA kernel 7, elevation kernel 5 |
+| 6 / 7 | `angular_cnn_max` | C: concatenate average and maximum pooling |
+| 8 / 9 | `angular_cnn_temporal_max` | D: A plus C |
+| 10 / 11 | `angular_cnn_deep` | E: third block, channels `[16,32,32]` / `[8,16,16]` |
+| 12 / 13 | `summary_cnn_gru` | Summaries with peak position and dominance |
+
+All tasks use the existing `angular_comparison` split/training preset at seed
+42. The script fixes the task matrix so weighted and unweighted pairs differ
+only by the loss weighting. Each task records its resolved model config and the
+usual source, software and data provenance. Original model/checkpoint defaults
+still use average pooling. Mean/max doubles the projection input width, while
+each branch still outputs 16 features per second. Maximum pooling is computed
+over angle only, within the same regions as average pooling.
+
+```bash
+sbatch --exclude=kl020 scripts/train_angles_variants_kuma.sbatch
+```
+
+The expanded script requests **three hours per task** to allow for wider and
+deeper CNNs; this is a ceiling, not a runtime estimate. All tasks are eligible
+to run concurrently, subject to Slurm availability and account limits. Logs
+are `slurm-acras-angle-variants-ARRAYID_TASK.out`; outputs are
+`outputs/training/angle-variants-ARRAYID-TASK/`. Reuse the existing three-feature
+Parquet dataset. Sync `src/`, `scripts/`, `configs/` and `tests/` before submission,
+and keep the source, packages and dataset fixed until the entire array finishes.
+Run the focused tests including `tests/test_angular_variants.py` on Kuma first.
+The local tests check seeded CPU repeatability; strict CUDA determinism must
+also succeed on the cluster. A single seed is the initial screening stage.
+
+`scripts/train_angles_kuma.sbatch` submits four tasks, all at learning rate
+0.0003, seed 42, 20 epochs, batch size 32, weight decay 0.0001 and threshold
+0.5. The `angular_comparison` preset reuses the 25 training dates and validation
+dates 2026-01-17 / 2026-03-23 from `experiments/splits.yaml`. Test evaluation is
+disabled. Array indices 0/1 select summaries without/with class weighting;
+indices 2/3 select angular CNNs without/with weighting.
+
+First create the three-feature Parquet dataset for all training and validation
+days with `experiments=lf_angles`. Raw SONIC messages are required; LF-only
+Parquet files cannot recover azimuth or elevation. Keep the label/window
+settings identical to the baseline. In particular, obtain 2026-01-17 raw data
+if it is absent locally. Sync the code and the resulting Parquet files to Kuma,
+then run the focused model tests on Kuma before submitting production jobs.
+
+```bash
+sbatch --exclude=kl020 scripts/train_angles_kuma.sbatch
+```
+
+The two-hour limit applies to each task, not the entire array. An optional
+`--array=0-3%1` runs the tasks sequentially. The exclusion avoids the node that
+reported an ECC fault in the previous run; reconsider it after SCITAS repairs it.
+Logs use `slurm-acras-angles-ARRAYID_TASK.out`; results use
+`outputs/training/angles-ARRAYID-TASK/`.
+
+Strict deterministic PyTorch algorithms are enabled; unavailable deterministic
+kernels raise an error instead of silently using a nondeterministic path.
+The batch environment configures cuBLAS and Python hash seeding before startup.
+Every deterministic run writes `provenance.json` (source commit, hardware,
+software and SHA256 of the used Parquet files), `source.tar.gz`, and
+`requirements-frozen.txt` alongside its resolved config and usual outputs.
+Hashing large daily files adds startup time. Archive and retain these files
+with the results. Reproduction requires the same input files, source, package
+versions, GPU type and execution settings; cross-platform bitwise identity is
+not promised. One seed provides a repeatable comparison, not an estimate of
+variation across random initializations.
 
 Evaluate a checkpoint on days with raw SONIC data and prepared aircraft CSVs:
 
@@ -282,7 +412,7 @@ After downloading the selected days and preparing their aircraft observations, r
 uv run python scripts/create_window_dataset.py 'dates=[2026-09-16,2026-09-20]'
 ```
 
-Settings are in `configs/window_dataset.yaml`. Override any setting using
+Settings are in `configs/window_creation.yaml`. Override any setting using
 `key=value` on the command line. Each date covers a local calendar day in
 `Europe/Zurich`, like the downloader.
 
@@ -341,6 +471,33 @@ observations are missing. Grounded aircraft are not excluded.
 | `lf_elevation`, `vlf_elevation` | No | Elevation arrays |
 
 Requested bands and fields must exist in the raw data.
+
+To create aligned LF spectrogram, azimuth, and elevation windows in a separate
+dataset directory, use the `lf_angles` preset with explicit dates and raw paths:
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/create_window_dataset.py \
+  experiments=lf_angles 'dates=[2026-09-16]' \
+  raw_dir=data/raw/train aircraft_dir=data/interim/scitas_aircraft
+```
+
+The resulting files contain `lf_spectrogram`, `lf_azimuth`, and
+`lf_elevation`, with time first in each array. The configurable
+`SonicFeatureDataset` returns a tensor when one feature is selected or a mapping
+when several are selected. For future multimodal models, set
+`training.dataset_class=acras.data.sonic_feature_dataset.SonicFeatureDataset` and
+`training.dataset_features=[lf_spectrogram,lf_azimuth,lf_elevation]`.
+Normalization is fitted separately for each selected modality on training
+data. VLF fields are not included. Current model configs still select LF-only
+inputs.
+
+For a model that consumes the azimuth input, use
+`augmentation=random_azimuth_shift` during training. This Hydra option rolls
+each 180-bin azimuth profile by one random offset per window, shared by all
+time steps. It applies only to training samples; validation and test data are
+unchanged. The default probability is 1.0; override it with
+`training.train_transform.probability=0.5` if desired. The transform uses the
+training seed, and the original Parquet files are not modified.
 
 Spectra are stored as time × frequency lists without averaging, padding, or
 interpolation. Each window also includes `sample_times`, `sample_count`,
