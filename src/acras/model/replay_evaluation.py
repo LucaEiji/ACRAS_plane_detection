@@ -16,6 +16,7 @@ from torch.utils.data import DataLoader
 
 from acras.data.inference_dataset import InferenceDataset
 from acras.data.loader import load_aircraft_observations, load_raw_sonic_observations
+from acras.training import move_inputs_to_device
 
 SECOND = timedelta(seconds=1)
 TRACKED = "tracked_aircraft_within_radius"
@@ -51,13 +52,15 @@ def get_aircraft_interpolated(
             continue
 
         fraction = (time - t0) / (t1 - t0) if t0 != t1 else 0
-        aircraft.append({
-            "icao24": icao24,
-            "station_id": station_id,
-            "time": time,
-            "engine_type": engine0 if engine0 == engine1 else "-",
-            "distance_m": d0 + fraction * (d1 - d0),
-        })
+        aircraft.append(
+            {
+                "icao24": icao24,
+                "station_id": station_id,
+                "time": time,
+                "engine_type": engine0 if engine0 == engine1 else "-",
+                "distance_m": d0 + fraction * (d1 - d0),
+            }
+        )
 
     return aircraft
 
@@ -88,7 +91,7 @@ def _iter_predictions(
 
     for windows, station_ids, window_ends in loader:
         with torch.inference_mode():
-            logits = model(windows.to(device))
+            logits = model(move_inputs_to_device(windows, device))
             scores = logits.sigmoid().reshape(-1).cpu().tolist()
 
         for station, time, score in zip(station_ids, window_ends, scores):
@@ -110,16 +113,18 @@ def _summarize(
     actual = [False, False, True, True]
     predicted = [False, True, False, True]
     weights = [
-        counts[a, p, False] + counts[a, p, True]
-        for a, p in zip(actual, predicted)
+        counts[a, p, False] + counts[a, p, True] for a, p in zip(actual, predicted)
     ]
     tn, fp, fn, tp = weights
 
     precision = recall = f1 = None
     if tp or fp or fn:
         precision_value, recall_value, f1_value, _ = precision_recall_fscore_support(
-            actual, predicted, sample_weight=weights,
-            average="binary", zero_division=0,
+            actual,
+            predicted,
+            sample_weight=weights,
+            average="binary",
+            zero_division=0,
         )
         # With binary averaging, sklearn returns scalar values, not arrays.
         precision = float(cast(float, precision_value))
@@ -127,7 +132,10 @@ def _summarize(
         f1 = float(cast(float, f1_value))
 
     return {
-        "tp": tp, "fp": fp, "tn": tn, "fn": fn,
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
         "fp_with_other_aircraft": counts[False, True, True],
         "tn_with_other_aircraft": counts[False, False, True],
         "precision": precision if tp + fp else None,
@@ -142,8 +150,11 @@ def evaluate(
     device: str | torch.device,
     engines_to_track: Iterable[str],
     *,
-    mean: float,
-    std: float,
+    mean: float = 0.0,
+    std: float = 1.0,
+    features: Sequence[str] = ("lf_spectrogram",),
+    normalization=None,
+    predictions_dir: str | Path | None = None,
     raw_dir: str | Path = "data/raw",
     aircraft_dir: str | Path = "data/interim/aircraft_observations",
     raw_suffix: str = "",
@@ -156,7 +167,9 @@ def evaluate(
 ) -> dict[str, Any]:
     """Stream day windows and return per-second metrics and observed flybys.
 
-    Use the training normalization mean and std. Per-second labels describe
+    Use checkpoint normalization for each selected feature, without augmentation.
+    If predictions_dir is set, save one score/label Parquet per completed day.
+    Per-second labels describe
     aircraft presence during the six seconds before each window end, excluding
     the end itself. Flybys use instantaneous positions at the window end;
     missing acoustic or aircraft data can split them.
@@ -191,10 +204,26 @@ def evaluate(
 
     # Gap 0 always gives us the raw metrics.
     counts = {gap: Counter() for gap in (0, *gaps)}
-    distance_edges = sorted({
-        0, 1000, 2000, 3000, 4000, 5000, 5500, 6000, 8000,
-        10000, 15000, 20000, 50000, 100000, radius_m, false_positive_radius_m,
-    })
+    distance_edges = sorted(
+        {
+            0,
+            1000,
+            2000,
+            3000,
+            4000,
+            5000,
+            5500,
+            6000,
+            8000,
+            10000,
+            15000,
+            20000,
+            50000,
+            100000,
+            radius_m,
+            false_positive_radius_m,
+        }
+    )
     outcomes = ("tp", "fp", "tn", "fn")
     distance_counts = {
         gap: {
@@ -216,14 +245,22 @@ def evaluate(
     total_windows = 0
     excluded_boundary_seconds = 0
 
+    if predictions_dir is not None:
+        predictions_dir = Path(predictions_dir)
+        predictions_dir.mkdir(parents=True, exist_ok=False)
     model.to(device)
     for day in days:
         observations = load_aircraft_observations(Path(aircraft_dir) / f"{day}.csv")
         sonic = load_raw_sonic_observations(
-            Path(raw_dir) / f"acras_{day}{raw_suffix}", ["lf_spectrogram"]
+            Path(raw_dir) / f"acras_{day}{raw_suffix}", features
         )
         dataset = InferenceDataset(
-            sonic, mean=mean, std=std, window_seconds=window_seconds
+            sonic,
+            mean=mean,
+            std=std,
+            window_seconds=window_seconds,
+            features=features,
+            normalization=normalization,
         )
         loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
 
@@ -236,6 +273,7 @@ def evaluate(
             )
         )
 
+        day_predictions = []
         for prediction in _iter_predictions(model, loader, device):
             station = prediction["station_id"]
             time = datetime.fromisoformat(prediction["time"])
@@ -261,16 +299,21 @@ def evaluate(
             }
             interval_aircraft = [plane for _, planes in interval for plane in planes]
             closest_distance = min(
-                (plane["distance_m"] for plane in interval_aircraft
-                 if plane["engine_type"] in tracked_engines
-                 and plane["distance_m"] is not None
-                 and isfinite(plane["distance_m"]) and plane["distance_m"] >= 0),
+                (
+                    plane["distance_m"]
+                    for plane in interval_aircraft
+                    if plane["engine_type"] in tracked_engines
+                    and plane["distance_m"] is not None
+                    and isfinite(plane["distance_m"])
+                    and plane["distance_m"] >= 0
+                ),
                 default=None,
             )
             # Flyby intervals continue to use positions at the window end.
             _, aircraft = reference(time, station)
             tracked_ids = {
-                a["icao24"] for a in aircraft
+                a["icao24"]
+                for a in aircraft
                 if a["distance_m"] <= radius_m and a["engine_type"] in tracked_engines
             }
             boundary = not label[TRACKED] and any(
@@ -280,8 +323,22 @@ def evaluate(
             )
             excluded_boundary_seconds += int(boundary)
             station_excluded[station] += int(boundary)
+            if predictions_dir is not None:
+                day_predictions.append(
+                    {
+                        "day": day,
+                        "station_id": station,
+                        "window_start": time - timedelta(seconds=window_seconds),
+                        "window_end": time,
+                        "score": prediction["score"],
+                        "label": int(label[TRACKED]),
+                        "other_aircraft": label[OTHER],
+                        "excluded_boundary": boundary,
+                    }
+                )
             other_engines = {
-                a["engine_type"] or "-" for a in interval_aircraft
+                a["engine_type"] or "-"
+                for a in interval_aircraft
                 if a["distance_m"] <= radius_m
                 and a["engine_type"] not in tracked_engines
             }
@@ -291,10 +348,11 @@ def evaluate(
             scores = list(histories[station])
             detected = {}
             for gap in counts:
-                detected[gap] = max(scores[-(gap + 1):]) >= threshold
+                detected[gap] = max(scores[-(gap + 1) :]) >= threshold
                 if not boundary:
                     outcome = (
-                        ("tp" if detected[gap] else "fn") if label[TRACKED]
+                        ("tp" if detected[gap] else "fn")
+                        if label[TRACKED]
                         else ("fp" if detected[gap] else "tn")
                     )
                     if closest_distance is None:
@@ -336,6 +394,24 @@ def evaluate(
                 flyby["valid_seconds"] += 1
                 for gap in gaps:
                     flyby["detected_seconds"][gap] += detected[gap]
+
+        if predictions_dir is not None:
+            pl.DataFrame(
+                day_predictions,
+                schema={
+                    "day": pl.String,
+                    "station_id": pl.Int64,
+                    "window_start": pl.Datetime("us", "UTC"),
+                    "window_end": pl.Datetime("us", "UTC"),
+                    "score": pl.Float64,
+                    "label": pl.Int64,
+                    "other_aircraft": pl.Boolean,
+                    "excluded_boundary": pl.Boolean,
+                },
+            ).write_parquet(predictions_dir / f"{day}.parquet")
+        print(
+            f"{day}: evaluated {len(dataset):,} one-second-stride windows", flush=True
+        )
 
     for flyby in flybys:
         seconds = flyby.pop("detected_seconds")

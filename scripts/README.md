@@ -168,6 +168,67 @@ and `model.angular_embedding_size` through Hydra. Compare models with identical
 day splits and training settings. Both reuse the existing LF encoder and the
 same multimodal fusion and temporal classification code.
 
+### VLF fusion before the GRU
+
+`experiments=vlf_per_second` selects `VLFCNNGRU` and the four-feature Parquet
+dataset (`scitas_windows_lf_angles_vlf`). The existing LF/angular branch returns
+128 features per second. `VLFEncoder` uses three Conv/BatchNorm/ReLU blocks,
+channels `[16,32,32]`, time kernels `[3,3,3]`, frequency kernels `[7,5,3]`, and
+frequency-only pooling `[2,2,2]`. VLF frequency widths are 200 -> 100 -> 50 -> 25.
+Its projection returns 32 features per second. Concatenation and a
+Linear(160,128)/ReLU layer feed the existing 128-input GRU and classifier.
+Each modality uses its own training-fitted normalization; VLF DOA/elevation
+are excluded. The preset inherits the fixed splits, seed and deterministic
+settings of `angular_comparison`; weighting and angular CNN settings remain
+explicit overrides.
+
+```bash
+# D, unweighted; B uses azimuth_kernel=7/elevation_kernel=5 with default pooling
+# and time kernel; A uses angular_time_kernel=5 with default average pooling.
+sbatch scripts/train_kuma.sbatch experiments=vlf_per_second \
+  model.angular_time_kernel=5 model.angular_pooling=average_max \
+  training.balance_classes=false
+```
+
+The batch script's default time limit is still 30 minutes; specify an appropriate
+`sbatch --time=...` override for a full run. Configure VLF channels, kernels and
+projection via `model.vlf_channels`, `model.vlf_time_kernels`,
+`model.vlf_frequency_kernels` and `model.vlf_embedding_size`.
+
+### VLF fusion after separate GRUs
+
+`experiments=vlf_separate_temporal` selects `VLFSeparateGRU` with the same
+dataset, CNN encoders, split/training settings and normalization as
+`vlf_per_second`. The LF/angular sequence enters the existing 128-input,
+128-hidden GRU. VLF enters a separate 32-input, 64-hidden GRU with one layer.
+Their final states are concatenated into 192 features, followed by
+Linear(192,32)/ReLU/Linear(32,1). The final binary loss trains both branches
+jointly; no branch-specific detection heads or fusion rules are used.
+
+Configure `model.vlf_hidden_size`, `model.vlf_gru_num_layers`, and
+`model.classifier_hidden_size` independently. Angular settings accept the same
+overrides as the first method. The existing model-class checkpoint metadata
+restores the appropriate fusion architecture. These methods have different
+parameter counts, so comparisons are not capacity matched.
+Replay inference remains LF-only for both methods.
+
+Submit both VLF methods with the three retained angular CNN configurations in
+one array using `sbatch --exclude=kl020 scripts/train_vlf_kuma.sbatch`.
+Tasks 0/1/2 use per-second fusion with D unweighted / B unweighted / A weighted;
+tasks 3/4/5 use separate GRUs with the same three configurations. All inherit
+learning rate 0.0003, seed 42, deterministic algorithms, 20 epochs, batch size 32,
+the 25 training days, and validation days January 17 and March 23. Test evaluation
+is disabled. Each task requests one L40S, 4 CPUs, 16 GB RAM and three hours.
+The larger VLF models have not yet been timed on Kuma, so watch early epoch
+timings against this limit. The trainer does not resume interrupted runs.
+
+Outputs are `outputs/training/vlf-ARRAYID-TASK/`, including source/environment
+provenance and data hashes. Logs are `slurm-acras-vlf-ARRAYID_TASK.out`.
+Sync source/configs/tests and the four-feature dataset before submission. Keep
+the code, dataset, and software fixed until all six tasks finish. Reproduction
+requires matching hardware/software as well as the same seed and inputs; the
+single-seed comparison does not estimate variation across initializations.
+
 ### Reproducible angular-feature comparison on Kuma
 
 For the expanded CNN comparison plus peak-enriched summaries, use
@@ -260,16 +321,65 @@ Settings are in `configs/evaluate_replay.yaml` and can be overridden with `key=v
 | `aircraft_dir` | `data/interim/aircraft_observations` | Prepared daily aircraft CSVs |
 | `engines_to_track` | `[J]` | Engine types considered positive |
 | `device`, `batch_size` | `auto`, `32` | Inference device and batch size |
-| `threshold` | `0.5` | Score threshold for a detection |
+| `threshold` | `null` | Explicit detection threshold; otherwise use the checkpoint |
+| `threshold_source` | `checkpoint` | Use the checkpoint threshold or `validation_f1` |
 | `radius_m` | `5000` | Distance threshold for tracked aircraft |
 | `false_positive_radius_m` | `null` | Optional exclusion radius; `null` uses `radius_m` |
 | `gap_seconds` | `[0,1,2]` | Causal score tolerances in seconds |
 | `save_plots` | `true` | Save evaluation plots |
+| `save_predictions` | `true` | Save one per-second prediction Parquet per completed day |
 | `output_dir` | `outputs/replay_evaluation/<timestamp>` | Directory for results and configuration |
 
+The script restores the exact model architecture, selected features and training
+normalization from the checkpoint. It supports LF-only, LF/angular and both VLF
+fusion models, without inference augmentation. No overlapping Parquet dataset
+needs to be built: complete 30-second windows are assembled from raw SONIC data
+at one-second intervals. A missing or invalid second in any selected feature
+invalidates that window.
+
 The script saves `results.json`, the resolved `config.yaml` and, when enabled,
-figures. Select the threshold and tolerances on validation days before evaluating
-held-out test days.
+figures and `predictions/<day>.parquet`. Prediction files contain station, window
+start/end, raw score, six-second presence label, other-aircraft presence and the
+boundary-exclusion flag. Each day's predictions are saved when that day finishes;
+aggregate results and figures are saved after all days finish. All timestamps
+are UTC. Labels cover the final six seconds, excluding the window end.
+
+Select the threshold and tolerances on validation days before evaluating held-out
+test days. `threshold_source=validation_f1` reads the saved
+`validation_predictions.parquet` beside the checkpoint; it never tunes on replay
+labels. This threshold was selected on non-overlapping validation windows, so its
+optimality on one-second-stride windows is not assumed. `gap_seconds=[0,1,2]`
+compares raw detections with a causal maximum over the current and preceding one
+or two scores; it does not change the window stride.
+
+For Kuma, upload the raw held-out day directories and their prepared aircraft
+CSVs, in addition to the model run directory. Processed training windows alone
+are insufficient. For example, from your Mac:
+
+```bash
+rsync -avP data/raw/validation/ \
+  reiter@kuma.hpc.epfl.ch:~/ACRAS/data/raw/validation/
+rsync -avP data/interim/scitas_aircraft_angles/ \
+  reiter@kuma.hpc.epfl.ch:~/ACRAS/data/interim/scitas_aircraft_angles/
+```
+
+After syncing the code, submit from `~/ACRAS` on Kuma:
+
+```bash
+sbatch --exclude=kl020 scripts/evaluate_replay_kuma.sbatch \
+  checkpoint=outputs/training/vlf-5339085-4/best.pt \
+  'eval_days=[2026-01-18,2026-09-21]' \
+  raw_dir=data/raw/validation \
+  aircraft_dir=data/interim/scitas_aircraft_angles \
+  threshold_source=validation_f1
+```
+
+Change `checkpoint` to select a baseline or another VLF model. The script requests
+one GPU, 32 GB RAM and a four-hour limit, which can be overridden using
+`sbatch --time=...`. Full-day replay includes dense aircraft interpolation as
+well as inference; its runtime has not yet been benchmarked for these models.
+Watch progress with `tail -f slurm-acras-replay-<JOBID>.out`. Outputs are written to
+`outputs/replay_evaluation/kuma-<JOBID>/`. The script does not submit training jobs.
 
 ## Download ACRAS data
 

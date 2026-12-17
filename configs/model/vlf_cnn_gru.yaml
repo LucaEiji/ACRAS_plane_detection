@@ -1,0 +1,9 @@
+defaults:
+  - angular_cnn_gru
+  - _self_
+
+_target_: acras.model.vlf_cnn_gru.VLFCNNGRU
+vlf_channels: [16, 32, 32]
+vlf_time_kernels: [3, 3, 3]
+vlf_frequency_kernels: [7, 5, 3]
+vlf_embedding_size: 32

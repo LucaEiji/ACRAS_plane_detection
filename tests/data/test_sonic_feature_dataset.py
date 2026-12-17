@@ -23,6 +23,9 @@ def _write_day(path, offset):
             "lf_elevation": [
                 np.full((2, 45), offset + value).tolist() for value in (20, 26)
             ],
+            "vlf_spectrogram": [
+                np.full((2, 200), offset + value).tolist() for value in (-40, -30)
+            ],
             "label": [0, 1],
         }
     ).write_parquet(path)
@@ -42,7 +45,9 @@ def test_aligned_inputs_and_training_normalization(tmp_path):
 
     inputs, label = training[1]
     assert {key: tuple(value.shape) for key, value in inputs.items()} == {
-        "lf": (2, 801), "azimuth": (2, 180), "elevation": (2, 45)
+        "lf": (2, 801),
+        "azimuth": (2, 180),
+        "elevation": (2, 45),
     }
     assert all(value.dtype == torch.float32 for value in inputs.values())
     assert inputs["lf"][0, 0].item() == pytest.approx(1.0)
@@ -58,11 +63,25 @@ def test_one_selected_feature_uses_tensor(tmp_path):
     file = tmp_path / "day.parquet"
     _write_day(file, 0)
     lf, _ = SonicFeatureDataset([file], time_bins=2)[0]
-    azimuth, _ = SonicFeatureDataset(
-        [file], time_bins=2, features=["lf_azimuth"]
-    )[0]
+    azimuth, _ = SonicFeatureDataset([file], time_bins=2, features=["lf_azimuth"])[0]
     assert lf.shape == (2, 801)
     assert azimuth.shape == (2, 180)
+
+
+def test_vlf_spectrum_has_independent_normalization_and_no_direction(tmp_path):
+    file = tmp_path / "day.parquet"
+    _write_day(file, 0)
+    dataset = SonicFeatureDataset(
+        [file],
+        time_bins=2,
+        features=["lf_spectrogram", "lf_azimuth", "lf_elevation", "vlf_spectrogram"],
+    )
+    stats = dataset.fit_normalization()
+    assert stats["vlf_spectrogram"] == pytest.approx({"mean": -35.0, "std": 5.0})
+    inputs, _ = dataset[1]
+    assert set(inputs) == {"lf", "azimuth", "elevation", "vlf"}
+    assert inputs["vlf"].shape == (2, 200)
+    torch.testing.assert_close(inputs["vlf"], torch.ones(2, 200))
 
 
 def test_mapping_inputs_reach_model_in_epoch(tmp_path):
@@ -75,7 +94,8 @@ def test_mapping_inputs_reach_model_in_epoch(tmp_path):
             return inputs["lf"].mean(dim=(1, 2)) - 1
 
     dataset = SonicFeatureDataset(
-        [file], time_bins=2,
+        [file],
+        time_bins=2,
         features=["lf_spectrogram", "lf_azimuth", "lf_elevation"],
     )
     loader = DataLoader(dataset, batch_size=2)

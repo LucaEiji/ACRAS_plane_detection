@@ -7,6 +7,7 @@ checkpoint: ???
 test_dates: ???
 output_dir: outputs/evaluation/${now:%Y-%m-%d_%H-%M-%S}
 threshold: null  # Use the threshold saved in the checkpoint.
+threshold_source: checkpoint  # Or validation_f1, selected before test inference.
 batch_size: 32
 device: auto
 

@@ -1,4 +1,4 @@
-"""Replay evaluation days for a trained LF model using Hydra configuration."""
+"""Replay evaluation days for a trained model using Hydra configuration."""
 
 import json
 from pathlib import Path
@@ -6,9 +6,9 @@ from typing import Any
 
 import hydra
 import torch
-from hydra.utils import get_class
 from omegaconf import DictConfig, OmegaConf
 
+from acras.checkpoints import load_checkpoint, resolve_threshold
 from acras.model.replay_evaluation import evaluate
 from acras.model.replay_plots import (
     plot_confusion_matrices,
@@ -41,33 +41,37 @@ def main(cfg: DictConfig) -> None:
         elif torch.backends.mps.is_available():
             device = "mps"
 
-    checkpoint = torch.load(
-        PROJECT_ROOT / cfg.checkpoint, map_location=device, weights_only=True
+    checkpoint_file = PROJECT_ROOT / cfg.checkpoint
+    model, checkpoint = load_checkpoint(checkpoint_file, device)
+    threshold = resolve_threshold(
+        checkpoint_file, checkpoint, cfg.threshold, cfg.threshold_source
     )
-    model = get_class(checkpoint["model_class"])(time_bins=checkpoint["time_bins"])
-    model.load_state_dict(checkpoint["model_state_dict"])
+    dataset_kwargs = checkpoint.get("dataset_kwargs") or {
+        "mean": checkpoint["mean"],
+        "std": checkpoint["std"],
+    }
+    output_dir = PROJECT_ROOT / cfg.output_dir
+    output_dir.mkdir(parents=True, exist_ok=False)
+    cfg.threshold = threshold
+    OmegaConf.save(cfg, output_dir / "config.yaml", resolve=True)
 
     result = evaluate(
         model,
         cfg.eval_days,
         device,
         cfg.engines_to_track,
-        mean=checkpoint["mean"],
-        std=checkpoint["std"],
+        **dataset_kwargs,
+        predictions_dir=output_dir / "predictions" if cfg.save_predictions else None,
         raw_dir=PROJECT_ROOT / cfg.raw_dir,
         aircraft_dir=PROJECT_ROOT / cfg.aircraft_dir,
         raw_suffix=cfg.raw_suffix,
         batch_size=cfg.batch_size,
         window_seconds=checkpoint["time_bins"],
-        threshold=cfg.threshold,
+        threshold=threshold,
         radius_m=cfg.radius_m,
         false_positive_radius_m=cfg.false_positive_radius_m,
         gap_seconds=cfg.gap_seconds,
     )
-
-    output_dir = PROJECT_ROOT / cfg.output_dir
-    output_dir.mkdir(parents=True, exist_ok=False)
-    OmegaConf.save(cfg, output_dir / "config.yaml", resolve=True)
 
     save_results(result, output_dir / "results.json")
 
