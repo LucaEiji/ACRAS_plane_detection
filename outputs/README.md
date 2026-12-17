@@ -1,5 +1,3 @@
 # Outputs
 
-Generated artifacts belong here, including trained models, metrics, logs,
-figures, and predictions. Outputs are ignored by Git to keep the repository
-small and reproducible.
+Send us a mail to get access to our outputted models on hugging face: luca.reiter@epfl.ch
