@@ -1,10 +1,6 @@
 # Data
 
-- `raw/acras_<date>/`: Downloaded JSONL chunks and replay manifest.
-- `raw/aircraft_types.json`: Required aircraft-type lookup from
-  [Mictronics/readsb](https://raw.githubusercontent.com/Mictronics/readsb-protobuf/dev/webapp/src/db/types.json).
-- `interim/aircraft_observations/<date>.csv`: Prepared aircraft observations.
-- `processed/window_datasets/<variant>/<date>.parquet`: Labeled acoustic windows.
+For all the raw data, please send us a mail at luca.reiter@epfl.ch
 
 Data files are ignored by Git. Keep raw files unchanged. Unmatched aircraft
 types are stored with engine code `-`.
